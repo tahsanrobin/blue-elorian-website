@@ -1,6 +1,6 @@
 import {CATS, ITEMS, GEAR, PERKS, RULES, STAFF, COMMANDS, METHODS, ABOUT, FEATURES, FAQ, BOARDS, SHOTS, IMGS, GOALS, OFFERS, seasonNow, saleNow, quote} from './catalog.js';
 import {PAGES, href} from './pages.js';
-import {startScene} from './scene.js';
+import {startScene, shotFor} from './scene.js';
 import {drawCard} from './player.js';
 import {watch, setLang, lang} from './lang.js';
 const $ = i => document.getElementById(i), all = (s, r = document) => [...r.querySelectorAll(s)];
@@ -105,6 +105,7 @@ const goalNum = (g, v) => g.type === 'minutes' ? Math.floor(v / 60) : v;
 const goalCard = g => { const p = Math.min(100, Math.floor(g.n / g.target * 100)); return `<div class="card goal"><div class="top"><h3>${esc(g.title)}</h3><b>${p}%</b></div><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-label="Goal progress"><i style="width:${p}%"></i></div><p>${goalNum(g, g.n).toLocaleString('en')} / ${goalNum(g, g.target).toLocaleString('en')} <span>${GOALS.find(x => x[0] === g.type)[2]}</span></p>${g.doneAt ? '<p class="px"><b>Goal reached. Thank you, everyone!</b></p>' : ''}${g.xp ? `<p class="soft">Reward: double XP for ${g.xp} minutes</p>` : ''}${g.reward ? `<p class="soft">${esc(g.reward)}</p>` : ''}</div>`; };
 function showWorld() {
   if ($('sky')) { const s = sky(); $('sky').hidden = !s; $('sky').innerHTML = s ? `<b>In the world now</b> <span>${s}</span>` : ''; }
+  { const w = mcNow(), i = w ? ['night', 'sunset', 'day'][shotFor(w.time)] : ''; $('still').style.backgroundImage = i ? `url(/bg/${i}.jpg)` : ''; } // the still picture, for phones without the animation
   if (!world) return; const soon = [...world.bosses].sort((a, b) => { const v = x => { const n = nextBoss(x); return n.on ? 0 : n.next || 9e15; }; return v(a) - v(b); });
   if ($('worldHome')) $('worldHome').innerHTML = (world.goal ? `<div class="band"><div class="head"><h2>Community goal</h2></div>${goalCard(world.goal)}</div>` : '') + (soon.length ? `<div class="band"><div class="head"><h2>Next bosses</h2><a class="btn" href="/bosses">Hall of Fame</a></div><div class="grid">${soon.slice(0, 3).map(bossCard).join('')}</div></div>` : '');
   if ($('goalBox')) $('goalBox').innerHTML = world.goal ? `<div style="margin-bottom:20px">${goalCard(world.goal)}</div>` : '';
