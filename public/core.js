@@ -1,14 +1,16 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // The preview runs the same code in the browser with an in-memory store.
-import {ITEMS, METHODS, quote} from './catalog.js';
+import {ITEMS, METHODS, BOARDS, quote} from './catalog.js';
 const LEVEL = {officer:1, admin:2, owner:3};
-export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3'];
+export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about'];
+const PRIVATE = ['orderHook','newsHook']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('');
 export const sha = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 const rand = n => hex(crypto.getRandomValues(new Uint8Array(n)));
 const code = p => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; while (s.length < 10) { const b = crypto.getRandomValues(new Uint8Array(1))[0]; if (b < 248) s += A[b % 31]; } return p + '-' + s; };
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);
+const text2 = v => String(v ?? '').slice(0, 2000).split(/\n/).map(x => x.trim()).filter(Boolean).slice(0, 30);
 class Err extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const need = (ok, msg, status = 400) => { if (!ok) throw new Err(status, msg); };
 export function gameName(name, edition) { // also keeps anything odd out of console commands
@@ -24,7 +26,7 @@ export async function handle(req, ctx) {
   catch (e) { if (e instanceof Err) return {status:e.status, body:{error:e.message}}; throw e; }
 }
 
-async function route({method, path, body = {}, token, ip = ''}, {store, now = Date.now(), setupKey, status}) {
+async function route({method, path, body = {}, token, ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
   const at = `${method} ${path}`, S = (await store.get('settings', 'main')) || {};
   const limit = async (name, max, mins) => need(await store.hit(`${name}:${await sha(ip)}:${Math.floor(now / 60000 / mins)}`, now + mins * 60000) <= max, 'Too many tries. Please wait a while and try again.', 429);
   const getCoupon = async c => { const k = text(c, 20).toUpperCase(); const x = k && await store.get('coupon', k); return x && x.active ? x : null; };
@@ -47,9 +49,10 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
   if (at === 'GET config') {
     const pub = {}; for (const k of SETTINGS) pub[k] = S[k] || '';
     const recent = (await store.list('order', 60)).filter(o => o.show && (o.status === 'approved' || o.status === 'delivered')).slice(0, 5).map(o => ({name:o.gift || o.ign, item:o.lines[0].n}));
-    return {body:{settings:pub, recent, news:await store.list('news', 20), now}};
+    return {body:{settings:pub, recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:(await store.get('boards', 'main')) || {}, now}};
   }
   if (at === 'GET status') return {body:S.javaIp && status ? await status(S.javaIp) : {known:false}};
+  if (at === 'GET discord') return {body:S.discordId && discord ? await discord(S.discordId) : {known:false}};
   if (at === 'POST quote') {
     await limit('quote', 200, 10); const c = await getCoupon(body.coupon);
     need(!body.coupon || c, 'That code is not valid.'); const q = quote(body.cart, S, c, now); need(q, 'Your cart is empty.'); return {body:q};
@@ -69,7 +72,9 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
       need(await store.add('trx', `${body.method}:${trx}`, {order:id}, now), 'This transaction ID was already used.');
     }
     const o = {id, ign, gift, contact, lines:q.lines, sub:q.sub, off:q.off, total:q.total, coupon:c ? c.id : '', method:body.method, trx, last4, show:!!body.show, status:'waiting', at:now};
-    await store.put('order', id, o, now); return {body:pubOrder(o)};
+    await store.put('order', id, o, now);
+    if (S.orderHook && notify) await notify(S.orderHook, `New order ${id}: ${o.lines.map(l => `${l.q} x ${l.n}`).join(', ')} for ${gift || ign}, ${o.total} taka by ${o.method}. Open the staff area to check it.`);
+    return {body:pubOrder(o)};
   }
   let m;
   if ((m = at.match(/^GET orders\/(BE-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const o = await store.get('order', m[1]); need(o, 'No order with that number.', 404); return {body:pubOrder(o)}; }
@@ -77,7 +82,9 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
     await limit('ticket', 5, 60);
     const t = {id:code('T'), name:text(body.name, 20), contact:text(body.contact, 80), topic:text(body.topic, 40), msg:text(body.msg, 1500), status:'open', reply:'', at:now};
     need(t.name.length >= 3 && t.contact.length >= 3 && t.msg.length >= 10, 'Fill in your name, a contact and at least one full sentence.');
-    await store.put('ticket', t.id, t, now); return {body:{id:t.id, status:t.status}};
+    await store.put('ticket', t.id, t, now);
+    if (S.orderHook && notify) await notify(S.orderHook, `New ticket ${t.id}: ${t.topic}. Open the staff area to answer it.`);
+    return {body:{id:t.id, status:t.status}};
   }
   if ((m = at.match(/^GET tickets\/(T-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const t = await store.get('ticket', m[1]); need(t, 'No ticket with that number.', 404); return {body:{id:t.id, topic:t.topic, status:t.status, reply:t.reply}}; }
 
@@ -110,8 +117,26 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
     o.status = body.status; o.by = u.name; if (body.status === 'rejected') o.note = text(body.note, 200);
     await store.put('order', o.id, o, o.at); await log(u, `Order ${o.id}: ${o.status}`); return {body:{...o, commands:commands(o)}};
   }
-  if (at === 'POST staff/news') { const u = await me(2), n = {id:`${now}`, title:text(body.title, 80), text:text(body.text, 600), at:now}; need(n.title && n.text, 'Add a title and a text.'); await store.put('news', n.id, n, now); await log(u, `Posted news: ${n.title}`); return {body:n}; }
+  if (at === 'POST staff/news') { const u = await me(2), n = {id:`${now}`, title:text(body.title, 80), text:text(body.text, 600), at:now}; need(n.title && n.text, 'Add a title and a text.'); await store.put('news', n.id, n, now); await log(u, `Posted news: ${n.title}`); if (S.newsHook && notify) await notify(S.newsHook, `**${n.title}**\n${n.text}`); return {body:n}; }
   if (at === 'POST staff/news/delete') { const u = await me(2); await store.del('news', text(body.id, 20)); await log(u, 'Deleted a news post'); return {body:{ok:true}}; }
+  if (at === 'POST staff/event') {
+    const u = await me(2), e = {id:`${now}`, title:text(body.title, 80), text:text(body.text, 600), start:Number(body.start), at:now};
+    need(e.title && e.text && Number.isFinite(e.start) && e.start > now - 864e5 && e.start < now + 400 * 864e5, 'Add a title, a text and a start time in the coming year.');
+    await store.put('event', e.id, e, now); await log(u, `Added event: ${e.title}`); return {body:e};
+  }
+  if (at === 'POST staff/event/delete') { const u = await me(2); await store.del('event', text(body.id, 20)); await log(u, 'Deleted an event'); return {body:{ok:true}}; }
+  if (at === 'POST staff/photo') {
+    const u = await me(2), b = String(body.data || ''); need(/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(b) && b.length <= 700000, 'This picture could not be used. Try another one.');
+    need((await store.list('photo', 60)).length < 60, 'The gallery is full. Delete a picture first.');
+    const p = {id:`${now}${rand(3)}`, title:text(body.title, 80) || 'Server screenshot', at:now}; await store.put('photodata', p.id, b, now); await store.put('photo', p.id, p, now); await log(u, `Added picture: ${p.title}`); return {body:p};
+  }
+  if (at === 'POST staff/photo/delete') { const u = await me(2), id = text(body.id, 30); await store.del('photo', id); await store.del('photodata', id); await log(u, 'Deleted a picture'); return {body:{ok:true}}; }
+  if (at === 'POST staff/boards') {
+    const u = await me(2), out = {at:now};
+    for (const [k, label] of BOARDS) out[k] = text2(body[k]).map(l => { const m = l.match(/^(\.?[A-Za-z0-9_]{2,20})[\s:=]+([\d,.]+)$/), n = m && Number(m[2].replace(/,/g, '')); need(m && Number.isFinite(n), `${label}: write each line as a player name, a space and a number.`); return {n:m[1], v:n}; }).sort((a, b) => b.v - a.v).slice(0, 10);
+    await store.put('boards', 'main', out, now); await log(u, 'Updated the leaderboard'); return {body:out};
+  }
+  if (at === 'GET staff/settings') { await me(3); return {body:Object.fromEntries(PRIVATE.map(k => [k, S[k] || '']))}; }
   if (at === 'GET staff/coupons') { await me(3); return {body:await store.list('coupon', 100)}; }
   if (at === 'POST staff/coupon') {
     const u = await me(3), id = text(body.id, 20).toUpperCase(), pct = Number(body.pct); need(/^[A-Z0-9]{3,20}$/.test(id) && Number.isInteger(pct) && pct >= 1 && pct <= 90, 'Use a code of 3 to 20 letters or numbers, and a discount from 1 to 90.');
@@ -122,15 +147,18 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
   if (at === 'POST staff/team/delete') { const u = await me(3), id = text(body.name, 20).toLowerCase(), x = await store.get('staff', id); need(x && x.role !== 'owner', 'The owner cannot be removed.'); await store.del('staff', id); await log(u, `Removed ${x.name}`); return {body:{ok:true}}; }
   if (at === 'POST staff/settings') {
     const u = await me(3), n = {...S};
-    for (const k of SETTINGS) if (k in body) {
-      const v = text(body[k], 200);
+    for (const k of [...SETTINGS, ...PRIVATE]) if (k in body) {
+      const v = text(body[k], k === 'about' ? 1500 : 200);
+      if (k === 'map' && v) { let url; try { url = new URL(v); } catch {} need(url && /^https?:$/.test(url.protocol), 'The map link must start with https:// or http://'); }
+      if (PRIVATE.includes(k) && v) need(/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(v), 'Paste the full Discord webhook link.');
+      if (k === 'discordId' && v) need(/^\d{17,20}$/.test(v), 'The Discord server ID has 17 to 20 digits.');
       if (LINKS.includes(k) && v) { let url; try { url = new URL(v); } catch {} need(url && url.protocol === 'https:', `The ${k} link must start with https://`); }
       if ((k === 'javaIp' || k === 'bedrockIp') && v) need(/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v), 'The server address can only have letters, numbers, dots and a port.');
       if (['bkash','nagad','rocket'].includes(k) && v) need(/^01\d{9,10}$/.test(v), 'Payment numbers start with 01 and have 11 digits (Rocket can have 12).');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
       n[k] = v;
     }
-    await store.put('settings', 'main', n, now); await log(u, 'Changed settings'); return {body:n};
+    await store.put('settings', 'main', n, now); await log(u, 'Changed settings'); return {body:Object.fromEntries(SETTINGS.map(k => [k, n[k] || '']))};
   }
   if (at === 'GET staff/log') { await me(3); return {body:await store.list('log', 100)}; }
   throw new Err(404, 'Not found.');

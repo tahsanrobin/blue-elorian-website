@@ -32,7 +32,7 @@ export async function startScene(cv) {
     for (const [k, v] of [[g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE],[g.TEXTURE_MIN_FILTER,g.LINEAR]]) g.texParameteri(g.TEXTURE_2D, k, v);
     return {t, w:b.width, h:b.height};
   };
-  const load = async s => { [s.i, s.m] = await Promise.all([tex(`bg/${s.n}.jpg`), tex(`bg/${s.n}-m.jpg`)]); s.ok = true; };
+  const load = async s => { [s.i, s.m] = await Promise.all([tex(`/bg/${s.n}.jpg`), tex(`/bg/${s.n}-m.jpg`)]); s.ok = true; };
   await load(SHOTS[0]); (async () => { await load(SHOTS[1]); await load(SHOTS[2]); })().catch(() => {});
   const t0 = performance.now(); let last = 0, on = false, cur = 0, since = 0;
   const cover = (s, W, H, t) => { const z = 1.05 + .02 * Math.sin(t * .11), k = Math.max(W / s.i.w, H / s.i.h) * z, x = W / (s.i.w * k), y = H / (s.i.h * k); return [x, y, (1 - x) * Math.min(1, Math.max(0, s.fx + .04 * Math.sin(t * .07))), (1 - y) * .5]; };

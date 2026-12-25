@@ -1,5 +1,6 @@
 // The server part: runs on Cloudflare Workers and keeps the data in a D1 database.
 import {handle} from '../public/core.js';
+import {PAGES, href} from '../public/pages.js';
 let ready;
 const setup = db => ready ||= db.batch([
   db.prepare('CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, id))'),
@@ -21,23 +22,51 @@ async function status(ip) { // live player count, from the public mcstatus.io se
     return {known:true, online:!!j.online, players:j.players?.online ?? 0, max:j.players?.max ?? 0};
   } catch { return {known:false}; }
 }
+async function discord(id) { // public widget of the Discord server
+  try {
+    const r = await fetch(`https://discord.com/api/guilds/${id}/widget.json`, {cf:{cacheTtl:120, cacheEverything:true}, signal:AbortSignal.timeout(5000)});
+    if (!r.ok) return {known:false}; const j = await r.json(); return {known:true, name:String(j.name || ''), online:Number(j.presence_count) || 0};
+  } catch { return {known:false}; }
+}
+async function notify(url, content) { // a failed message must never stop an order
+  try { await fetch(url, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({content:content.slice(0, 1900), allowed_mentions:{parse:[]}}), signal:AbortSignal.timeout(4000)}); } catch {}
+}
+async function photo(db, id) {
+  const r = await db.prepare("SELECT data FROM docs WHERE kind='photodata' AND id=?").bind(id).first(); if (!r) return new Response('Not found', {status:404});
+  const s = atob(r.data.slice(1, -1)), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+  return new Response(b, {headers:{'content-type':'image/jpeg', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=31536000, immutable'}});
+}
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+async function page(env, url, p) { // same page file, with the right title and description for each address
+  const r = await env.ASSETS.fetch(new Request(url.origin + '/')), [title, desc] = PAGES[p], link = url.origin + href(p);
+  const set = v => ({element(e) { e.setAttribute('content', v); }});
+  const out = new HTMLRewriter().on('title', {element(e) { e.setInnerContent(title); }}).on('meta[name=description]', set(desc)).on('meta[property="og:title"]', set(title)).on('meta[property="og:description"]', set(desc)).on('meta[property="og:url"]', set(link)).on('meta[property="og:image"]', set(url.origin + '/bg/night.jpg')).on('link[rel=canonical]', {element(e) { e.setAttribute('href', link); }})
+    .on('head', {element(e) { if (p === 'panel') e.append('<meta name="robots" content="noindex">', {html:true}); if (p === 'home') e.append(`<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org', '@type':'WebSite', name:'Blue Elorian SMP', url:link})}</script>`, {html:true}); }}).transform(r);
+  const h = new Headers(out.headers); h.set('content-security-policy', CSP); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'strict-origin-when-cross-origin'); h.set('cache-control', 'no-cache'); h.delete('etag');
+  return new Response(out.body, {status:r.status, headers:h});
+}
 const reply = (code, body, extra = {}) => new Response(JSON.stringify(body), {status:code, headers:{'content-type':'application/json; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', ...extra}});
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/robots.txt') return new Response(`User-agent: *\nDisallow: /panel\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {headers:{'content-type':'text/plain'}});
+    if (url.pathname === '/sitemap.xml') return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(PAGES).filter(p => p !== 'panel').map(p => `<url><loc>${url.origin}${href(p)}</loc></url>`).join('')}</urlset>`, {headers:{'content-type':'application/xml'}});
+    const p = url.pathname === '/' ? 'home' : url.pathname.slice(1);
+    if (Object.hasOwn(PAGES, p) && (request.method === 'GET' || request.method === 'HEAD')) return page(env, url, p);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       let body = {};
       if (request.method === 'POST') {
         if (!(request.headers.get('content-type') || '').startsWith('application/json')) return reply(415, {error:'Send JSON.'});
         const origin = request.headers.get('origin'); if (origin && origin !== url.origin) return reply(403, {error:'Wrong site.'});
-        const t = await request.text(); if (t.length > 20000) return reply(413, {error:'Too long.'});
+        const t = await request.text(); if (t.length > (url.pathname === '/api/staff/photo' ? 720000 : 20000)) return reply(413, {error:'Too long.'});
         try { body = JSON.parse(t); } catch { return reply(400, {error:'Bad JSON.'}); }
         if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, {error:'Bad JSON.'});
       } else if (request.method !== 'GET') return reply(405, {error:'Not allowed.'});
       await setup(env.DB);
+      const shot = url.pathname.match(/^\/api\/photo\/([0-9a-f]{10,30})$/); if (shot) return photo(env.DB, shot[1]);
       const token = (request.headers.get('cookie') || '').match(/(?:^|; )be_staff=([0-9a-f]{64})/)?.[1];
-      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status});
+      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});
     } catch (e) { console.error(e); return reply(500, {error:'Something went wrong on the server. Please try again.'}); }
   }
