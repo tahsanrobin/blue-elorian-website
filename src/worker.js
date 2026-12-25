@@ -1,5 +1,5 @@
 // The server part: runs on Cloudflare Workers and keeps the data in a D1 database.
-import {handle} from './core.js';
+import {handle, MailError} from './core.js';
 import {STAFF} from '../public/catalog.js';
 import {PAGES, href} from '../public/pages.js';
 let ready;
@@ -39,6 +39,10 @@ async function discord(id) { // public widget of the Discord server
 async function notify(url, content) { // a failed message must never stop an order
   try { await fetch(url, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({content:content.slice(0, 1900), allowed_mentions:{parse:[]}}), signal:AbortSignal.timeout(4000)}); } catch {}
 }
+const mailer = url => async ({key, from, to, subject, text}) => { // sends one email through Brevo
+  let r; try { r = await fetch(url, {method:'POST', headers:{'api-key':key, 'content-type':'application/json', accept:'application/json'}, body:JSON.stringify({sender:{name:'Blue Elorian SMP', email:from}, to:[{email:to}], subject, textContent:text}), signal:AbortSignal.timeout(8000)}); } catch { throw new MailError('The email service did not answer. Please try again.'); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new MailError(`Brevo did not send the email: ${String(j.message || r.status).slice(0, 200)}`); }
+};
 async function photo(db, id) {
   const r = await db.prepare("SELECT data FROM docs WHERE kind='photodata' AND id=?").bind(id).first(); if (!r) return new Response('Not found', {status:404});
   const s = atob(r.data.slice(1, -1)), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
@@ -71,7 +75,7 @@ async function page(env, url, p) { // same page file, with the right title and d
 }
 const reply = (code, body, extra = {}) => new Response(JSON.stringify(body), {status:code, headers:{'content-type':'application/json; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', ...extra}});
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === '/robots.txt') return new Response(`User-agent: *\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {headers:{'content-type':'text/plain'}});
     if (url.pathname === '/sitemap.xml') return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(PAGES).map(p => `<url><loc>${url.origin}${href(p)}</loc></url>`).join('')}</urlset>`, {headers:{'content-type':'application/xml'}});
@@ -100,7 +104,7 @@ export default {
         const ok = request.method === 'GET' && (await handle({method:'GET', path:'staff/me', token}, {store:store(env.DB)})).status === 200; if (!ok) return new Response('Not found', {status:404, headers:{'cache-control':'no-store'}});
         const f = await env.ASSETS.fetch(new Request(url.origin + '/staff.js')); return new Response(f.body, {status:f.status, headers:{'content-type':'text/javascript; charset=utf-8', 'x-content-type-options':'nosniff', 'cache-control':'no-store'}});
       }
-      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], auth:request.headers.get('authorization') || '', ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
+      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], auth:request.headers.get('authorization') || '', ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify, mail:mailer(env.MAIL_URL || 'https://api.brevo.com/v3/smtp/email'), later:p => ctx.waitUntil(p)});
       if (r.dev) return reply(r.status, r.body, {'set-cookie':`be_dev=${r.dev}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000`});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});
     } catch (e) { console.error(e); return reply(500, {error:'Something went wrong on the server. Please try again.'}); }

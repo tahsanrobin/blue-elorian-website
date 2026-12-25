@@ -187,6 +187,7 @@ document.addEventListener('submit', async e => {
 addEventListener('popstate', () => draw(1)); if (V[location.hash.slice(1)]) history.replaceState(null, '', href(location.hash.slice(1))); addEventListener('scroll', shade, {passive:true});
 setInterval(() => { if (!document.hidden && now() === 'home') api('GET', 'status').then(x => { live = x; showLive(); }).catch(() => {}); }, 60000);
 watch(); $('lang').textContent = lang() === 'bn' ? 'English' : 'বাংলা'; $('lang').lang = lang() === 'bn' ? 'en' : 'bn';
+if (keep.get('staff', false)) { $('staffRow').hidden = false; $('staffRow').innerHTML = '<a class="btn main" href="/panel">Staff panel</a>'; } // only on a device where staff signed in
 saveCart(); draw(); startScene($('scene'), season, mcNow).catch(() => {});
 const checkLive = async () => { live = await api('GET', 'status'); showLive(); disc = S('discordId') ? await api('GET', 'discord') : null; showDisc(); };
 getWorld(); setInterval(() => { if (!document.hidden) getWorld(); }, 45000); document.addEventListener('visibilitychange', () => { if (!document.hidden && world && Date.now() - world.got > 40000) getWorld(); });

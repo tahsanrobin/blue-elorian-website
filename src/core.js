@@ -4,7 +4,7 @@ import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public
 const LEVEL = {officer:1, admin:2, owner:3};
 export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];
-const PRIVATE = ['orderHook','newsHook']; // only the owner sees these
+const PRIVATE = ['orderHook','newsHook','mailFrom','mailKey']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('');
 export const sha = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
@@ -13,6 +13,7 @@ const code = p => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; whi
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const text2 = v => String(v ?? '').slice(0, 2000).split(/\n/).map(x => x.trim()).filter(Boolean).slice(0, 30);
 class Err extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+export class MailError extends Err { constructor(msg) { super(502, msg); } }
 const need = (ok, msg, status = 400) => { if (!ok) throw new Err(status, msg); };
 export function gameName(name, edition) { // also keeps anything odd out of console commands
   const n = text(name, 20);
@@ -27,7 +28,7 @@ export async function handle(req, ctx) {
   catch (e) { if (e instanceof Err) return {status:e.status, body:{error:e.message}}; throw e; }
 }
 
-async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
+async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify, mail, later}) {
   const at = `${method} ${path}`, S = (await store.get('settings', 'main')) || {};
   const shop = async () => (await store.get('shop', 'main')) || {items:ITEMS, perks:PERKS.map(([n, v]) => [n, Array.isArray(v) ? v : [1, 2, 3, 4].map(k => k >= v ? 'yes' : 'no')])};
   const ranksOf = l => l.filter(i => i.cat === 'ranks' && !i.off).map(i => i.id);
@@ -46,10 +47,25 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   const log = (u, what) => store.put('log', `${now}-${rand(4)}`, {who:u.name, what, at:now}, now);
   const session = async (id, ver = 0) => { const t = rand(32); await store.put('session', await sha(t), {user:id, ver, exp:now + 12 * 3600e3}, now); return t; };
   const setPass = async (u, pass) => { need(/^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); u.salt = rand(16); u.hash = await sha(u.salt + pass); u.ver = (u.ver || 0) + 1; await store.put('staff', u.name.toLowerCase(), u, u.made || now); };
+  const gmail = v => { const e = text(v, 100).toLowerCase(); need(/^[a-z0-9._%+-]{1,64}@(gmail|googlemail)\.com$/.test(e), 'Write a full Gmail address, like name@gmail.com.'); return e; };
+  const mailOn = !!(S.mailKey && S.mailFrom && mail);
+  const byMail = async e => { const m = await store.get('mail', e), u = m && await store.get('staff', m.user); return u && u.email === e ? u : null; };
+  const sendCode = async (u, e, link) => { // six digits, 10 minutes, five tries
+    need(await store.hit(`code:${await sha(e)}:${Math.floor(now / 36e5)}`, now + 36e5) <= 5, 'Too many codes for this Gmail. Please wait an hour.', 429);
+    let n; do n = crypto.getRandomValues(new Uint32Array(1))[0]; while (n >= 4294000000); const c = String(n % 1000000).padStart(6, '0');
+    await store.put('code', await sha(e), {user:u.name.toLowerCase(), hash:await sha(e + ':' + c), exp:now + 600000, no:rand(8), link:!!link}, now);
+    await mail({key:S.mailKey, from:S.mailFrom, to:e, subject:`${c} is your Blue Elorian staff code`, text:`Your code is ${c}\n\nIt works for 10 minutes. Write it only on the Blue Elorian staff page. Never send it to anyone, not even to staff.\n\nIf you did not ask for a code, you can ignore this email.`});
+  };
+  const useCode = async (e, code, link) => {
+    const id = await sha(e), c = await store.get('code', id); need(c && c.exp > now && c.link === link, 'This code is wrong or too old. Ask for a new one.');
+    need(await store.hit('try:' + c.no, now + 36e5) <= 5, 'Too many wrong codes. Ask for a new one.', 429);
+    need(await sha(e + ':' + text(code, 12).replace(/\s/g, '')) === c.hash, 'This code is wrong or too old. Ask for a new one.'); await store.del('code', id); return c;
+  };
+  const setMail = async (u, e) => { const m = await store.get('mail', e), o = m && await store.get('staff', m.user); need(!o || o.email !== e || o.name === u.name, 'This Gmail is already used by another staff member.'); if (u.email && u.email !== e) await store.del('mail', u.email); u.email = e; await store.put('mail', e, {user:u.name.toLowerCase()}, now); };
   const makeStaff = async (name, pass, role) => {
     const n = text(name, 20); need(n.length <= 20 && /^[A-Za-z0-9_.](?: ?[A-Za-z0-9_.]){2,19}$/.test(n), 'Write the gamertag with 3 to 20 letters, numbers, spaces or underscores. No email.');
-    need(/^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); // the browser sends a slow hash, never the password
-    const salt = rand(16), u = {name:n, role, salt, hash:await sha(salt + pass), made:now};
+    need(pass === null || /^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); // null: the person makes a password later with a code. The browser sends a slow hash, never the password
+    const salt = rand(16), u = {name:n, role, salt, hash:pass === null ? '' : await sha(salt + pass), made:now};
     need(await store.add('staff', n.toLowerCase(), u, now), 'That staff name is already used.'); return u;
   };
 
@@ -157,26 +173,46 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   if ((m = at.match(/^GET tickets\/(T-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const t = await store.get('ticket', m[1]); need(t, 'No ticket with that number.', 404); return {body:{id:t.id, topic:t.topic, status:t.status, reply:t.reply}}; }
 
   // ---------- staff sign-in ----------
-  if (at === 'GET staff/state') return {body:{setup:(await store.list('staff', 1)).length === 0}};
+  if (at === 'GET staff/state') return {body:{setup:(await store.list('staff', 1)).length === 0, mail:mailOn}};
   if (at === 'POST staff/setup') {
     await limit('login', 10, 15); need((await store.list('staff', 1)).length === 0, 'The owner account already exists.', 403);
     need(setupKey && await sha(String(body.key || '')) === await sha(setupKey), 'The setup key is wrong.', 403);
     const u = await makeStaff(body.name, body.pass, 'owner'); await log(u, 'Created the owner account'); return {token:await session(u.name.toLowerCase()), body:{name:u.name, role:u.role}};
   }
   if (at === 'POST staff/login') {
-    await limit('login', 10, 15); const id = text(body.name, 20).toLowerCase(), u = await store.get('staff', id);
-    const h = await sha((u ? u.salt : 'x') + String(body.pass || '')); need(u && h === u.hash, 'Wrong name or password.', 401);
-    return {token:await session(id, u.ver), body:{name:u.name, role:u.role}};
+    await limit('login', 10, 15); const typed = text(body.name, 100).toLowerCase(), u = typed.includes('@') ? await byMail(typed) : await store.get('staff', typed);
+    const h = await sha((u ? u.salt : 'x') + String(body.pass || '')); need(u && u.hash && h === u.hash, 'Wrong Gmail or password.', 401);
+    return {token:await session(u.name.toLowerCase(), u.ver), body:{name:u.name, role:u.role}};
   }
+  if (at === 'POST staff/code') { // never tells whether a Gmail is on the staff list
+    await limit('code', 6, 15); need(mailOn, 'Email codes are not set up yet. Ask the owner.'); const e = gmail(body.email), u = await byMail(e);
+    if (u) { const job = sendCode(u, e, false).catch(x => store.put('log', `${now}-${rand(4)}`, {who:u.name, what:`Email code failed: ${text(x.message, 160)}`, at:now}, now)); if (later) later(job); else await job; } return {body:{ok:true}};
+  }
+  if (at === 'POST staff/code/verify') {
+    await limit('verify', 15, 15); const e = gmail(body.email), c = await useCode(e, body.code, false), t = rand(32); await store.put('newpass', await sha(t), {user:c.user, email:e, exp:now + 900000}, now); return {body:{ticket:t}};
+  }
+  if (at === 'POST staff/code/password') {
+    await limit('verify', 15, 15); const id = await sha(String(body.ticket || '')), t = await store.get('newpass', id), u = t && t.exp > now && await store.get('staff', t.user); need(u && u.email === t.email, 'This took too long. Ask for a new code.');
+    u.by = 'mail'; await setPass(u, body.pass); await store.del('newpass', id); await log(u, 'Made a password with an email code'); return {token:await session(u.name.toLowerCase(), u.ver), body:{ok:true}};
+  }
+  if (at === 'POST staff/email') { // add a Gmail to your own account
+    const u = await me(1); await limit('login', 10, 15); need(mailOn, 'Email codes are not set up yet. The owner does this in Settings.'); need(await sha(u.salt + String(body.old || '')) === u.hash, 'Your password is wrong.', 403);
+    const e = gmail(body.email), o = await byMail(e); need(!o || o.name === u.name, 'This Gmail is already used by another staff member.'); await sendCode(u, e, true); return {body:{ok:true}};
+  }
+  if (at === 'POST staff/email/confirm') {
+    const u = await me(1); await limit('verify', 15, 15); need(await sha(u.salt + String(body.old || '')) === u.hash, 'Your password is wrong.', 403); need(/^[0-9a-f]{64}$/.test(body.pass || ''), 'Your password is wrong.');
+    const e = gmail(body.email), c = await useCode(e, body.code, true); need(c.user === u.name.toLowerCase(), 'This code is for another account.'); await setMail(u, e); u.by = 'mail'; await setPass(u, body.pass); await log(u, 'Added a Gmail for sign-in'); return {token:await session(u.name.toLowerCase(), u.ver), body:{ok:true}};
+  }
+  if (at === 'POST staff/mailtest') { const u = await me(3); await limit('mailtest', 5, 15); need(mailOn, 'Save the sender Gmail and the Brevo key first.'); const to = u.email || S.mailFrom; await mail({key:S.mailKey, from:S.mailFrom, to, subject:'Blue Elorian test email', text:'It works. Staff can now get sign-in codes by email.'}); return {body:{to}}; }
   if (at === 'POST staff/logout') { if (token) await store.del('session', await sha(token)); return {token:'', body:{ok:true}}; }
-  if (at === 'GET staff/me') { const u = await me(1); return {body:{name:u.name, role:u.role}}; }
+  if (at === 'GET staff/me') { const u = await me(1); return {body:{name:u.name, role:u.role, email:u.email || '', login:u.by === 'mail' ? u.email : u.name, mail:mailOn}}; }
 
   if (at === 'POST staff/password') {
     const u = await me(1); await limit('login', 10, 15); need(await sha(u.salt + String(body.old || '')) === u.hash, 'Your current password is wrong.', 403);
     await setPass(u, body.pass); await log(u, 'Changed their password'); return {token:await session(u.name.toLowerCase(), u.ver), body:{ok:true}};
   }
   if (at === 'POST staff/team/password') {
-    const u = await me(3), x = await store.get('staff', text(body.name, 20).toLowerCase()); need(x && x.role !== 'owner', 'Use My account to change the owner password.');
+    const u = await me(3), x = await store.get('staff', text(body.name, 20).toLowerCase()); need(x && x.role !== 'owner', 'Use My account to change the owner password.'); need(x.by !== 'mail', 'This person makes a new password with an email code.');
     await setPass(x, body.pass); await log(u, `Set a new password for ${x.name}`); return {body:{ok:true}};
   }
 
@@ -289,21 +325,28 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     for (const [k, label] of BOARDS) out[k] = text2(body[k]).map(l => { const m = l.match(/^(\.?[A-Za-z0-9_]{2,20})[\s:=]+([\d,.]+)$/), n = m && Number(m[2].replace(/,/g, '')); need(m && Number.isFinite(n), `${label}: write each line as a player name, a space and a number.`); return {n:m[1], v:n}; }).sort((a, b) => b.v - a.v).slice(0, 10);
     await store.put('boards', 'main', out, now); await log(u, 'Updated the leaderboard'); return {body:out};
   }
-  if (at === 'GET staff/settings') { await me(3); return {body:Object.fromEntries(PRIVATE.map(k => [k, S[k] || '']))}; }
+  if (at === 'GET staff/settings') { await me(3); return {body:{...Object.fromEntries(PRIVATE.filter(k => k !== 'mailKey').map(k => [k, S[k] || ''])), mailKey:'', keySaved:!!S.mailKey}}; } // the key itself is never sent back
   if (at === 'GET staff/coupons') { await me(3); return {body:await store.list('coupon', 100)}; }
   if (at === 'POST staff/coupon') {
     const u = await me(3), id = text(body.id, 20).toUpperCase(), pct = Number(body.pct); need(/^[A-Z0-9]{3,20}$/.test(id) && Number.isInteger(pct) && pct >= 1 && pct <= 90, 'Use a code of 3 to 20 letters or numbers, and a discount from 1 to 90.');
     const c = {id, pct, creator:text(body.creator, 30), active:body.active !== false, at:now}; await store.put('coupon', id, c, now); await log(u, `Saved code ${id}`); return {body:c};
   }
-  if (at === 'GET staff/team') { await me(3); return {body:(await store.list('staff', 50)).map(u => ({name:u.name, role:u.role}))}; }
-  if (at === 'POST staff/team') { const u = await me(3); need(body.role === 'admin' || body.role === 'officer', 'Choose Admin or Officer.'); const n = await makeStaff(body.name, body.pass, body.role); await log(u, `Added ${n.role} ${n.name}`); return {body:{name:n.name, role:n.role}}; }
-  if (at === 'POST staff/team/delete') { const u = await me(3), id = text(body.name, 20).toLowerCase(), x = await store.get('staff', id); need(x && x.role !== 'owner', 'The owner cannot be removed.'); await store.del('staff', id); await log(u, `Removed ${x.name}`); return {body:{ok:true}}; }
+  if (at === 'GET staff/team') { await me(3); return {body:(await store.list('staff', 50)).map(u => ({name:u.name, role:u.role, email:u.email || '', ready:!!u.hash, by:u.by || ''}))}; }
+  if (at === 'POST staff/team') { const u = await me(3); need(body.role === 'admin' || body.role === 'officer', 'Choose Admin or Officer.'); let e = ''; if (body.email) { need(mailOn, 'Set up email codes in Settings first.'); e = gmail(body.email); need(!(await byMail(e)), 'This Gmail is already used by another staff member.'); }
+    const n = await makeStaff(body.name, e ? null : body.pass, body.role); if (e) { await setMail(n, e); await store.put('staff', n.name.toLowerCase(), n, n.made); } await log(u, `Added ${n.role} ${n.name}`); return {body:{name:n.name, role:n.role}}; }
+  if (at === 'POST staff/team/email') {
+    const u = await me(3), x = await store.get('staff', text(body.name, 20).toLowerCase()); need(x && x.role !== 'owner', 'Use My account to add your own Gmail.'); const e = gmail(body.email); if (e === x.email) return {body:{ok:true}};
+    await setMail(x, e); if (x.by === 'mail') { x.by = ''; x.hash = ''; x.ver = (x.ver || 0) + 1; } await store.put('staff', x.name.toLowerCase(), x, x.made || now); await log(u, `Set the Gmail of ${x.name}`); return {body:{ok:true}};
+  }
+  if (at === 'POST staff/team/delete') { const u = await me(3), id = text(body.name, 20).toLowerCase(), x = await store.get('staff', id); need(x && x.role !== 'owner', 'The owner cannot be removed.'); await store.del('staff', id); if (x.email) await store.del('mail', x.email); await log(u, `Removed ${x.name}`); return {body:{ok:true}}; }
   if (at === 'POST staff/settings') {
     const u = await me(3), n = {...S};
     for (const k of [...SETTINGS, ...PRIVATE]) if (k in body) {
       const v = text(body[k], k === 'about' ? 1500 : 200);
       if (k === 'map' && v) { let url; try { url = new URL(v); } catch {} need(url && /^https?:$/.test(url.protocol), 'The map link must start with https:// or http://'); }
-      if (PRIVATE.includes(k) && v) need(/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(v), 'Paste the full Discord webhook link.');
+      if (k === 'mailKey') { if (!v) continue; if (v.toLowerCase() === 'off') { n[k] = ''; continue; } need(/^xkeysib-[A-Za-z0-9-]{20,180}$/.test(v), 'The Brevo key starts with xkeysib- and is copied from API keys, not SMTP.'); }
+      if (k === 'mailFrom' && v) need(/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(v), 'The sender must be an email address.');
+      if (k.endsWith('Hook') && v) need(/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(v), 'Paste the full Discord webhook link.');
       if (k === 'discordId' && v) need(/^\d{17,20}$/.test(v), 'The Discord server ID has 17 to 20 digits.');
       if (LINKS.includes(k) && v) { let url; try { url = new URL(v); } catch {} need(url && url.protocol === 'https:', `The ${k} link must start with https://`); }
       if ((k === 'javaIp' || k === 'bedrockIp') && v) need(/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v), 'The server address can only have letters, numbers, dots and a port.');
