@@ -20,4 +20,5 @@ goal-commands: []
 
 # The website can ask for money rewards for finished missions.
 # This is the highest amount for one mission. 0 turns rewards off.
+# Easiest way: type  belink max 300000  in the server console.
 mission-max-money: 300000

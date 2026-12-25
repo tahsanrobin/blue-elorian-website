@@ -22,6 +22,7 @@ public final class Link extends JavaPlugin implements Listener {
     File dataFile; YamlConfiguration data;
     int votes, mobs, blocks, minutes, beat;          // counted since the last message that arrived
     final List<JsonObject> kills = new ArrayList<>();
+    static final int TOP_PAY = 300000;
     final Set<String> paid = new LinkedHashSet<>();  // mission rewards that were paid, told to the website
     final Set<String> shown = new HashSet<>();       // players whose stats were sent since they joined
     final Map<String, JsonObject> left = new LinkedHashMap<>(); // stats of players who just left
@@ -116,15 +117,17 @@ public final class Link extends JavaPlugin implements Listener {
         o.addProperty("fish", p.getStatistic(Statistic.FISH_CAUGHT)); o.addProperty("bred", p.getStatistic(Statistic.ANIMALS_BRED)); o.addProperty("trades", p.getStatistic(Statistic.TRADED_WITH_VILLAGER)); o.addProperty("enchants", p.getStatistic(Statistic.ITEM_ENCHANTED));
         o.addProperty("walk", ((long) p.getStatistic(Statistic.WALK_ONE_CM) + p.getStatistic(Statistic.SPRINT_ONE_CM)) / 100);
     }
+    /** Highest money for one mission. 10000 was the old standard in version 1.3.0, so it counts as 300000 unless it was chosen with: belink max */
+    int maxPay() { int m = getConfig().getInt("mission-max-money", TOP_PAY); return m == 10000 && !data.getBoolean("max-chosen") ? TOP_PAY : Math.max(0, Math.min(m, TOP_PAY)); }
     /** Pays the money for finished missions. Each mission has its own id, so nobody is paid twice. */
     void pay(JsonArray list) {
         List<String> done = new ArrayList<>(data.getStringList("paid")); boolean changed = false;
         for (JsonElement e : list) {
             JsonObject x = e.getAsJsonObject(); String id = x.get("id").getAsString(); if (done.contains(id)) { paid.add(id); continue; }
-            int sum = Math.min(x.get("money").getAsInt(), getConfig().getInt("mission-max-money", 10000)); if (sum <= 0) { paid.add(id); continue; }
+            int sum = Math.min(x.get("money").getAsInt(), maxPay()); if (sum <= 0) { paid.add(id); continue; }
             String name = x.get("n").getAsString(); Player on = getServer().getPlayerExact(name); OfflinePlayer p = on != null ? on : getServer().getOfflinePlayerIfCached(name); if (p == null) continue; // tried again later
             if (!deposit(p, sum)) continue;
-            done.add(id); paid.add(id); changed = true; if (on != null) on.sendMessage(ChatColor.AQUA + "Mission done: " + ChatColor.WHITE + x.get("title").getAsString().replace('\u00a7', ' ') + ChatColor.GOLD + " +$" + sum);
+            done.add(id); paid.add(id); changed = true; if (on != null) on.sendMessage(ChatColor.AQUA + "Mission done: " + ChatColor.WHITE + x.get("title").getAsString().replace('\u00a7', ' ') + ChatColor.GOLD + " +$" + String.format(Locale.ROOT, "%,d", sum));
         }
         if (changed) { data.set("paid", done.size() > 500 ? new ArrayList<>(done.subList(done.size() - 500, done.size())) : done); save(); }
     }
@@ -201,7 +204,8 @@ public final class Link extends JavaPlugin implements Listener {
     @Override public boolean onCommand(CommandSender s, Command c, String label, String[] a) {
         if (!(s instanceof ConsoleCommandSender)) { s.sendMessage("Use this command in the server console."); return true; }
         if (a.length == 2 && a[0].equalsIgnoreCase("key")) { getConfig().set("key", a[1].trim()); saveConfig(); state = "key saved, connecting"; lastProblem = ""; s.sendMessage("Key saved. The website gets its first data within 30 seconds. Check with: belink status"); }
-        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size());
+        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay());
+        else if (a.length == 2 && a[0].equalsIgnoreCase("max") && a[1].matches("\\d{1,6}") && Integer.parseInt(a[1]) <= TOP_PAY) { getConfig().set("mission-max-money", Integer.parseInt(a[1])); saveConfig(); data.set("max-chosen", true); save(); s.sendMessage("Highest mission reward is now " + maxPay() + "."); }
         else if (a.length == 1 && a[0].equalsIgnoreCase("vote")) { votes++; s.sendMessage("One vote counted."); } // for vote plugins that run console commands
         else return false;
         return true;
