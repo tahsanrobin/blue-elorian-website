@@ -176,6 +176,7 @@ async function showFound(q) {
   q = q.trim().toLowerCase(); const me = ++hunt, hit = (...x) => x.some(y => String(y || '').toLowerCase().includes(q)), cut = p => PAGES[p][0].split(' | ')[0], G = [];
   const row = (h, t, s = '') => `<a href="${h}"><b>${esc(t)}</b>${s ? `<span class="soft small">${esc(String(s).slice(0, 80))}</span>` : ''}</a>`, add = (t, l) => { if (l.length) G.push(`<h3>${t}</h3>${l.slice(0, 6).join('')}`); };
   if (!q) { $('sr').innerHTML = `<h3>Popular</h3>${['join','store','quests','leaderboard','support'].map(p => row(href(p), cut(p))).join('')}`; return; }
+  if (q === 'panel' || q === 'staff panel') add('Staff', [row('/panel', 'Staff panel')]);
   add('Pages', Object.keys(PAGES).filter(p => hit(cut(p), p, WORDS[p])).map(p => row(href(p), cut(p), PAGES[p][1])));
   add('Store', conf.items.filter(i => hit(i.n, i.d.join(' '))).map(i => `<button data-info="${i.id}"><b>${esc(i.n)}</b><span class="soft small">${tk(i.p)}</span></button>`));
   add('News', conf.news.filter(n => hit(n.title, n.text)).map(n => row('/news', n.title, n.text))); add('Events', conf.events.filter(e => hit(e.title, e.text)).map(e => row('/events', e.title, when(e.start))));
@@ -254,7 +255,7 @@ const setTheme = l => { document.documentElement.dataset.theme = l ? 'light' : '
 document.addEventListener('input', e => { if (e.target.id === 'sq') showFound(e.target.value); if (e.target.id === 'tTopic') $('topicNote').textContent = TOPICS[e.target.value]; if (e.target.id === 'qRole') $('roleNote').textContent = ROLES[e.target.value]; });
 addEventListener('keydown', e => { if ((e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) || (e.key === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); openSearch(); } });
 watch(); $('lang').textContent = lang() === 'bn' ? 'English' : 'বাংলা'; $('lang').lang = lang() === 'bn' ? 'en' : 'bn';
-if (keep.get('staff', false)) { $('staffRow').hidden = false; $('staffRow').innerHTML = '<a class="btn main" href="/panel">Staff panel</a>'; } // only on a device where staff signed in
+const staffLink = () => { const on = keep.get('staff', false); $('staffRow').hidden = !on; $('staffRow').innerHTML = on ? '<a class="btn main" href="/panel">Staff panel</a>' : ''; }; staffLink(); addEventListener('pageshow', staffLink); // only on a device where staff signed in
 saveCart(); draw(); startScene($('scene'), season, mcNow).catch(() => {});
 const checkLive = async () => { live = await api('GET', 'status'); showLive(); disc = S('discordId') ? await api('GET', 'discord') : null; showDisc(); };
 getWorld(); setInterval(() => { if (!document.hidden) getWorld(); }, 45000); document.addEventListener('visibilitychange', () => { if (!document.hidden && world && Date.now() - world.got > 40000) getWorld(); });
