@@ -1,9 +1,9 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // 
-import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, quote} from './catalog.js';
+import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from './catalog.js';
 const LEVEL = {officer:1, admin:2, owner:3};
-export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply'];
-export const SEASONS = ['auto','off','winter','eid','rain','bijoy'];
+export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
+export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];
 const PRIVATE = ['orderHook','newsHook']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('');
@@ -27,7 +27,7 @@ export async function handle(req, ctx) {
   catch (e) { if (e instanceof Err) return {status:e.status, body:{error:e.message}}; throw e; }
 }
 
-async function route({method, path, body = {}, token, dev, ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
+async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
   const at = `${method} ${path}`, S = (await store.get('settings', 'main')) || {};
   const shop = async () => (await store.get('shop', 'main')) || {items:ITEMS, perks:PERKS.map(([n, v]) => [n, Array.isArray(v) ? v : [1, 2, 3, 4].map(k => k >= v ? 'yes' : 'no')])};
   const ranksOf = l => l.filter(i => i.cat === 'ranks' && !i.off).map(i => i.id);
@@ -85,6 +85,33 @@ async function route({method, path, body = {}, token, dev, ip = ''}, {store, now
     if (S.orderHook && notify) await notify(S.orderHook, `New order ${id}: ${o.lines.map(l => `${l.q} x ${l.n}`).join(', ')} for ${gift || ign}, ${o.total} taka by ${o.method}. Open the staff area to check it.`);
     return {body:pubOrder(o)};
   }
+  // ---------- live world, bosses, community goal ----------
+  const goalPub = g => g && {id:g.id, title:g.title, type:g.type, target:g.target, n:Math.min(g.n, g.target), xp:g.xp, reward:g.reward, doneAt:g.doneAt || 0};
+  const addGoal = async n => { const g = await store.get('world', 'goal'); if (!g || g.doneAt || !(n > 0)) return g; g.n += n; if (g.n >= g.target) { g.doneAt = now; if (S.newsHook && notify) await notify(S.newsHook, `**Community goal reached!** ${g.title}`); } await store.put('world', 'goal', g, now); return g; };
+  const bossList = async () => (await store.get('world', 'bosses')) || [];
+  if (at === 'POST server/push') {
+    const l = await store.get('world', 'link'), key = /^Bearer (be_[0-9a-f]{48})$/.exec(auth)?.[1];
+    if (!(l && key && await sha(key) === l.hash)) { await limit('push', 60, 10); throw new Err(401, 'Wrong key.'); }
+    const int = (v, max) => { const n = Math.floor(Number(v)); return n > 0 ? Math.min(n, max) : 0; }, NAME = {test:v => typeof v === 'string' && /^\.?[A-Za-z0-9_]{2,20}$/.test(v)}, arr = v => Array.isArray(v) ? v : [];
+    const id = text(body.id, 40), last = await store.get('world', 'live'), bosses = await bossList(); let g;
+    need(id, 'No id.');
+    if (last?.id !== id) { // the same message can arrive twice when an answer got lost
+      const c = body.counts || {}; g = await store.get('world', 'goal'); if (g && g.type !== 'hand') g = await addGoal(int(c[g.type], 1e6));
+      for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) await store.put('player', p.n.toLowerCase(), {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, at:now}, now);
+      for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; await store.put('kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t); }
+      await store.put('world', 'live', {id, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now);
+    } else g = await store.get('world', 'goal');
+    return {body:{bosses:bosses.map(b => b.name), reached:g?.doneAt && now - g.doneAt < 864e5 ? {id:g.id, title:g.title, xp:g.xp} : null}};
+  }
+  if (at === 'GET live') {
+    const [w, bosses, kills, g] = await Promise.all([store.get('world', 'live'), bossList(), store.list('kill', 200), store.get('world', 'goal')]), on = w && now - w.at < 180000, top = {};
+    for (const k of kills) top[k.by] = (top[k.by] || 0) + 1;
+    return {body:{now, world:on ? {time:w.time, at:w.at, storm:w.storm, thunder:w.thunder, names:w.names} : null, bosses, kills:kills.slice(0, 20), slayers:Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5), goal:goalPub(g)}};
+  }
+  if (at === 'GET players') return {body:(await store.list('player', 24)).map(p => p.n)};
+  const who = at.match(/^GET player\/(\.?[A-Za-z0-9_]{2,20})$/);
+  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, ...o} = p; return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length}}; }
+
   // ---------- poll and build contest ----------
   const poll = async () => { const p = await store.get('community', 'poll'); return p && {...p, open:p.open && p.ends > now}; };
   const contest = () => store.get('community', 'contest');
@@ -197,6 +224,31 @@ async function route({method, path, body = {}, token, dev, ip = ''}, {store, now
     return {body:{ok:true}};
   }
 
+  // ---------- staff: world ----------
+  if (at === 'GET staff/world') { const u = await me(2), w = await store.get('world', 'live'), l = await store.get('world', 'link'); return {body:{bosses:await bossList(), goal:await store.get('world', 'goal'), kills:(await store.listIds('kill', 30)), linked:!!l, seen:w?.at || 0, owner:u.role === 'owner'}}; }
+  if (at === 'POST staff/link') { const u = await me(3), key = 'be_' + rand(24); await store.put('world', 'link', {hash:await sha(key), at:now}, now); await log(u, 'Made a new server key'); return {body:{key}}; }
+  if (at === 'POST staff/boss') {
+    const u = await me(2), l = await bossList(), old = l.find(b => b.id === body.id);
+    if (body.remove) { need(old, 'Boss not found.', 404); await store.put('world', 'bosses', l.filter(b => b !== old), now); await log(u, `Removed boss ${old.name}`); return {body:{ok:true}}; }
+    const name = text(body.name, 40), start = Number(body.start), every = Number(body.every || 0); need(name.length >= 3 && /[\p{L}\p{N}]/u.test(name), 'Write the boss name.'); need(old || l.length < 20, 'You can add up to 20 bosses.');
+    need(!l.some(b => b !== old && b.name.toLowerCase() === name.toLowerCase()), 'This boss is already in the list.');
+    need(Number.isFinite(start) && Math.abs(start - now) < 400 * 864e5 && Number.isFinite(every) && every >= 0 && every <= 720, 'Add the next start time, and hours from 0 to 720.');
+    const b = {id:old ? old.id : 'b' + rand(4), name, place:text(body.place, 80), start, every}; await store.put('world', 'bosses', old ? l.map(x => x === old ? b : x) : [...l, b], now); await log(u, `Saved boss ${name}`); return {body:b};
+  }
+  if (at === 'POST staff/kill') {
+    const u = await me(2); if (body.remove) { await store.del('kill', text(body.remove, 40)); await log(u, 'Removed a boss kill'); return {body:{ok:true}}; }
+    const b = (await bossList()).find(x => x.id === body.boss), by = text(body.by, 20); need(b && /^\.?[A-Za-z0-9_]{2,20}$/.test(by), 'Choose a boss and write the player name.');
+    await store.put('kill', `${now}${rand(3)}`, {boss:b.name, by, at:now}, now); await log(u, `${by} beat ${b.name}`); return {body:{ok:true}};
+  }
+  if (at === 'POST staff/goal') {
+    const u = await me(2);
+    if ('add' in body) { const n = Number(body.add); need(Number.isInteger(n) && n > 0 && n <= 1e6, 'Write a whole number.'); const g = await store.get('world', 'goal'); need(g && !g.doneAt, 'There is no open goal.'); await addGoal(n); await log(u, `Added ${n} to the goal`); return {body:{ok:true}}; }
+    if (body.remove) { await store.del('world', 'goal'); await log(u, 'Removed the goal'); return {body:{ok:true}}; }
+    const title = text(body.title, 100), target = Number(body.target), xp = Number(body.xp || 0), type = body.type; need(title.length >= 3 && GOALS.some(g => g[0] === type), 'Add a title and choose what is counted.');
+    need(Number.isInteger(target) && target >= 1 && target <= 1e6, 'The target must be a whole number from 1 to 1000000.'); need(Number.isInteger(xp) && xp >= 0 && xp <= 1440, 'Double XP can be 0 to 1440 minutes.');
+    await store.put('world', 'goal', {id:'g' + now, title, type, target:type === 'minutes' ? target * 60 : target, n:0, xp, reward:text(body.reward, 100), at:now}, now); await log(u, `Started goal: ${title}`); return {body:{ok:true}};
+  }
+
   // ---------- staff work ----------
   if (at === 'GET staff/tickets') { const u = await me(1); return {body:(await store.list('ticket', 100)).filter(t => LEVEL[u.role] > 1 || t.topic !== 'Staff application')}; }
   if (at === 'POST staff/ticket') {
@@ -250,6 +302,7 @@ async function route({method, path, body = {}, token, dev, ip = ''}, {store, now
       if ((k === 'javaIp' || k === 'bedrockIp') && v) need(/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v), 'The server address can only have letters, numbers, dots and a port.');
       if (['bkash','nagad','rocket'].includes(k) && v) need(/^01\d{9,10}$/.test(v), 'Payment numbers start with 01 and have 11 digits (Rocket can have 12).');
       if (k === 'season' && v) need(SEASONS.includes(v), 'Choose a season from the list.');
+      if (k.startsWith('off_') && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'A season offer must be from 0 to 90.');
       if (k === 'apply' && v) need(v === 'open' || v === 'closed', 'Choose open or closed.');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
       n[k] = v;

@@ -10,10 +10,11 @@ const setup = db => ready ||= db.batch([
 ]).catch(e => { ready = null; throw e; });
 const store = db => ({
   async get(k, id) { const r = await db.prepare('SELECT data FROM docs WHERE kind=? AND id=?').bind(k, id).first(); return r ? JSON.parse(r.data) : null; },
-  async put(k, id, v, at) { await db.prepare('INSERT INTO docs VALUES (?,?,?,?) ON CONFLICT (kind,id) DO UPDATE SET data=excluded.data').bind(k, id, JSON.stringify(v), at).run(); },
+  async put(k, id, v, at) { await db.prepare('INSERT INTO docs VALUES (?,?,?,?) ON CONFLICT (kind,id) DO UPDATE SET data=excluded.data, at=excluded.at').bind(k, id, JSON.stringify(v), at).run(); },
   async add(k, id, v, at) { const r = await db.prepare('INSERT INTO docs VALUES (?,?,?,?) ON CONFLICT DO NOTHING').bind(k, id, JSON.stringify(v), at).run(); return r.meta.changes > 0; },
   async del(k, id) { await db.prepare('DELETE FROM docs WHERE kind=? AND id=?').bind(k, id).run(); },
   async list(k, n) { return (await db.prepare('SELECT data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => JSON.parse(r.data)); },
+  async listIds(k, n) { return (await db.prepare('SELECT id, data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => ({...JSON.parse(r.data), id:r.id})); },
   async tally(k) { return Object.fromEntries((await db.prepare("SELECT json_extract(data,'$.entry') e, COUNT(*) n FROM docs WHERE kind=? GROUP BY e").bind(k).all()).results.map(r => [r.e, r.n])); },
   async hit(id, exp) { if (Math.random() < .02) await db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()).run(); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
 });
@@ -47,9 +48,16 @@ async function skin(db, name) { // Minecraft head, only for people on the staff 
     const b = await f.arrayBuffer(); return b.byteLength > 100000 ? none : new Response(b, {headers:{'content-type':'image/png', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=86400'}});
   } catch { return none; }
 }
+async function skinFile(db, name) { // the skin file of a player, drawn on the player card
+  const none = new Response('Not found', {status:404}), r = await db.prepare("SELECT data FROM docs WHERE kind='player' AND id=?").bind(name.toLowerCase()).first(), h = r && JSON.parse(r.data).skin; if (!h) return none;
+  try {
+    const f = await fetch('https://textures.minecraft.net/texture/' + h, {cf:{cacheTtl:604800, cacheEverything:true}, signal:AbortSignal.timeout(5000)}); if (!f.ok) return none; const b = await f.arrayBuffer(), s = new Uint8Array(b);
+    return b.byteLength > 100000 || s[0] !== 137 || s[1] !== 80 ? none : new Response(b, {headers:{'content-type':'image/png', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=3600'}});
+  } catch { return none; }
+}
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 async function page(env, url, p) { // same page file, with the right title and description for each address
-  const r = await env.ASSETS.fetch(new Request(url.origin + '/')), [title, desc] = PAGES[p], link = url.origin + href(p);
+  const r = await env.ASSETS.fetch(new Request(url.origin + '/')), who = p === 'player' ? (url.searchParams.get('p') || '').match(/^\.?[A-Za-z0-9_]{2,20}$/)?.[0] : '', [title, desc] = who ? [`${who} | Blue Elorian SMP`, `Player card of ${who}: rank, playtime, kills and more on Blue Elorian SMP.`] : PAGES[p], link = url.origin + href(p) + (who ? '?p=' + who : '');
   const set = v => ({element(e) { e.setAttribute('content', v); }});
   const out = new HTMLRewriter().on('title', {element(e) { e.setInnerContent(title); }}).on('meta[name=description]', set(desc)).on('meta[property="og:title"]', set(title)).on('meta[property="og:description"]', set(desc)).on('meta[property="og:url"]', set(link)).on('meta[property="og:image"]', set(url.origin + '/bg/night.jpg')).on('link[rel=canonical]', {element(e) { e.setAttribute('href', link); }})
     .on('head', {element(e) { if (p === 'panel') e.append('<meta name="robots" content="noindex">', {html:true}); if (p === 'home') e.append(`<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org', '@type':'WebSite', name:'Blue Elorian SMP', url:link})}</script>`, {html:true}); }}).transform(r);
@@ -70,15 +78,16 @@ export default {
       if (request.method === 'POST') {
         if (!(request.headers.get('content-type') || '').startsWith('application/json')) return reply(415, {error:'Send JSON.'});
         const origin = request.headers.get('origin'); if (origin && origin !== url.origin) return reply(403, {error:'Wrong site.'});
-        const t = await request.text(); if (t.length > (['/api/staff/photo', '/api/contest/entry'].includes(url.pathname) ? 720000 : 20000)) return reply(413, {error:'Too long.'});
+        const t = await request.text(); if (t.length > (url.pathname === '/api/server/push' ? 40000 : ['/api/staff/photo', '/api/contest/entry'].includes(url.pathname) ? 720000 : 20000)) return reply(413, {error:'Too long.'});
         try { body = JSON.parse(t); } catch { return reply(400, {error:'Bad JSON.'}); }
         if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, {error:'Bad JSON.'});
       } else if (request.method !== 'GET') return reply(405, {error:'Not allowed.'});
       await setup(env.DB);
       const shot = url.pathname.match(/^\/api\/photo\/([0-9a-f]{10,30})$/); if (shot) return photo(env.DB, shot[1]);
       const head = url.pathname.match(/^\/api\/skin\/([A-Za-z0-9_]{3,16})$/); if (head) return skin(env.DB, head[1]);
+      const file = url.pathname.match(/^\/api\/body\/(\.?[A-Za-z0-9_]{2,20})$/); if (file) return skinFile(env.DB, file[1]);
       const token = (request.headers.get('cookie') || '').match(/(?:^|; )be_staff=([0-9a-f]{64})/)?.[1];
-      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
+      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], auth:request.headers.get('authorization') || '', ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
       if (r.dev) return reply(r.status, r.body, {'set-cookie':`be_dev=${r.dev}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000`});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});
     } catch (e) { console.error(e); return reply(500, {error:'Something went wrong on the server. Please try again.'}); }

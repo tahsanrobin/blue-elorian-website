@@ -1,0 +1,161 @@
+package blueelorian;
+
+import com.google.gson.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.bukkit.*;
+import org.bukkit.command.*;
+import org.bukkit.configuration.file.*;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.player.*;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.profile.PlayerTextures;
+
+/** Sends server news to the website. The website can never run a command here. */
+public final class Link extends JavaPlugin implements Listener {
+    static final int MAX_KILLS = 20;
+    File dataFile; YamlConfiguration data;
+    int votes, mobs, blocks, minutes, beat;          // counted since the last message that arrived
+    final List<JsonObject> kills = new ArrayList<>();
+    final Map<String, JsonObject> left = new LinkedHashMap<>(); // stats of players who just left
+    List<String> bosses = new ArrayList<>();
+    JsonObject waiting;                              // a message that has not arrived yet, sent again with the same id
+    boolean busy; String state = "not connected yet"; String lastProblem = "";
+
+    @Override public void onEnable() {
+        saveDefaultConfig();
+        dataFile = new File(getDataFolder(), "data.yml"); data = YamlConfiguration.loadConfiguration(dataFile);
+        votes = data.getInt("votes"); mobs = data.getInt("mobs"); blocks = data.getInt("blocks"); minutes = data.getInt("minutes");
+        getServer().getPluginManager().registerEvents(this, this); hookVotes();
+        getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 600L); // every 30 seconds
+        if (key().isEmpty()) getLogger().info("Not connected. Make a key on the website, then type: belink key YOUR_KEY");
+    }
+    @Override public void onDisable() { giveBack(); save(); }
+
+    String key() { return String.valueOf(getConfig().getString("key", "")).trim(); }
+    void save() {
+        data.set("votes", votes); data.set("mobs", mobs); data.set("blocks", blocks); data.set("minutes", minutes);
+        try { data.save(dataFile); } catch (IOException e) { getLogger().warning("Could not save data.yml: " + e.getMessage()); }
+    }
+    /** Puts the counts of an unsent message back, so nothing is lost when the server stops. */
+    void giveBack() {
+        if (waiting == null) return; JsonObject c = waiting.getAsJsonObject("counts");
+        votes += c.get("votes").getAsInt(); mobs += c.get("mobs").getAsInt(); blocks += c.get("blocks").getAsInt(); minutes += c.get("minutes").getAsInt(); waiting = null;
+    }
+
+    // ---------- counting ----------
+    @SuppressWarnings("unchecked") void hookVotes() { // works with Votifier and NuVotifier, and without them
+        try {
+            org.bukkit.plugin.Plugin v = getServer().getPluginManager().getPlugin("Votifier"); if (v == null) v = getServer().getPluginManager().getPlugin("NuVotifier"); if (v == null) return;
+            Class<? extends Event> c = (Class<? extends Event>) Class.forName("com.vexsoftware.votifier.model.VotifierEvent", true, v.getClass().getClassLoader());
+            getServer().getPluginManager().registerEvent(c, this, EventPriority.MONITOR, (l, e) -> { if (c.isInstance(e)) votes++; }, this);
+            getLogger().info("Votes are counted through " + v.getName() + ".");
+        } catch (ReflectiveOperationException | LinkageError e) { getLogger().warning("Votes cannot be counted: " + e); }
+    }
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void onBreak(BlockBreakEvent e) { blocks++; }
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void onDeath(EntityDeathEvent e) {
+        LivingEntity m = e.getEntity(); Player p = m.getKiller(); if (p == null || m instanceof Player) return; mobs++;
+        if (m.getMaxHealth() < getConfig().getDouble("boss-min-health", 100)) return;
+        String boss = bossName(m.getCustomName(), m.getType().name(), bosses); if (boss == null || kills.size() >= MAX_KILLS) return;
+        JsonObject k = new JsonObject(); k.addProperty("boss", boss); k.addProperty("by", p.getName()); k.addProperty("at", System.currentTimeMillis()); kills.add(k);
+    }
+    @EventHandler public void onXp(PlayerExpChangeEvent e) { if (e.getAmount() > 0 && System.currentTimeMillis() < data.getLong("xp-until")) e.setAmount(e.getAmount() * 2); }
+    @EventHandler public void onQuit(PlayerQuitEvent e) { if (left.size() < 40 && !hidden(e.getPlayer())) left.put(e.getPlayer().getName(), stats(e.getPlayer())); }
+
+    static String plain(String s) { return s == null ? "" : s.replaceAll("(?i)[\u00a7&](x|#[0-9a-f]{6}|[0-9a-fk-or])", "").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
+    static String bossName(String custom, String type, List<String> list) {
+        String c = plain(custom), t = plain(type), best = null;
+        for (String b : list) { String p = plain(b); if (!p.isEmpty() && (t.equals(p) || c.contains(p)) && (best == null || p.length() > plain(best).length())) best = b; }
+        return best;
+    }
+
+    // ---------- the message ----------
+    JsonObject stats(Player p) {
+        JsonObject o = new JsonObject(); o.addProperty("n", p.getName()); o.addProperty("rank", rank(p));
+        o.addProperty("play", p.getStatistic(Statistic.PLAY_ONE_MINUTE) / 1200); // this statistic is in ticks
+        o.addProperty("kills", p.getStatistic(Statistic.PLAYER_KILLS)); o.addProperty("deaths", p.getStatistic(Statistic.DEATHS)); o.addProperty("mobs", p.getStatistic(Statistic.MOB_KILLS));
+        o.addProperty("level", p.getLevel()); o.addProperty("first", p.getFirstPlayed());
+        try {
+            PlayerTextures t = p.getPlayerProfile().getTextures(); URL u = t.getSkin();
+            if (u != null) { o.addProperty("skin", u.getPath().replaceAll(".*/", "")); o.addProperty("slim", t.getSkinModel() == PlayerTextures.SkinModel.SLIM); }
+        } catch (RuntimeException ignored) { /* no skin data, the website draws a plain one */ }
+        return o;
+    }
+    /** The main LuckPerms group, or an empty text without LuckPerms. */
+    String rank(Player p) {
+        try {
+            for (Class<?> c : getServer().getServicesManager().getKnownServices()) if (c.getName().equals("net.luckperms.api.LuckPerms")) {
+                Object api = getServer().getServicesManager().load(c); ClassLoader l = c.getClassLoader();
+                Object users = c.getMethod("getUserManager").invoke(api);
+                Object user = Class.forName("net.luckperms.api.model.user.UserManager", true, l).getMethod("getUser", UUID.class).invoke(users, p.getUniqueId());
+                return user == null ? "" : String.valueOf(Class.forName("net.luckperms.api.model.user.User", true, l).getMethod("getPrimaryGroup").invoke(user));
+            }
+        } catch (ReflectiveOperationException | LinkageError ignored) { /* rank stays empty */ }
+        return "";
+    }
+    boolean hidden(Player p) { return p.hasMetadata("vanished"); } // set by the common vanish plugins
+    void tick() {
+        minutes += beat % 2 == 0 ? getServer().getOnlinePlayers().size() : 0; beat++;
+        if (busy || key().isEmpty()) return;
+        if (waiting == null) waiting = message();
+        send(waiting);
+    }
+    JsonObject message() {
+        World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
+        JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
+        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
+        for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if (beat % 10 == 1 && players.size() < 40) players.add(stats(p)); } // stats every 5 minutes
+        for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
+        for (JsonObject x : kills) k.add(x); kills.clear();
+        c.addProperty("votes", votes); c.addProperty("mobs", mobs); c.addProperty("blocks", blocks); c.addProperty("minutes", minutes); votes = mobs = blocks = minutes = 0;
+        o.add("names", names); o.add("players", players); o.add("kills", k); o.add("counts", c); return o;
+    }
+    void send(JsonObject m) {
+        busy = true; String body = m.toString(), key = key(), site = String.valueOf(getConfig().getString("site", "")).replaceAll("/+$", "");
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            int code = 0; String text = "";
+            try {
+                HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
+                h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.0");
+                try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
+                code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
+            } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
+            int c = code; String t = text; if (isEnabled()) getServer().getScheduler().runTask(this, () -> answer(c, t));
+        });
+    }
+    void answer(int code, String text) {
+        busy = false; String problem = "";
+        if (code == 200) {
+            waiting = null; state = "connected"; if (beat % 10 == 0) save();
+            try { read(JsonParser.parseString(text).getAsJsonObject()); } catch (RuntimeException e) { problem = "The website sent an answer that could not be read."; }
+        } else {
+            problem = code == 401 ? "The key is wrong. Make a new one on the website." : code == 0 ? "The website could not be reached: " + text : "The website answered with error " + code + ".";
+            if (code == 400 || code == 413) waiting = null; state = problem; // a refused message is not sent again
+        }
+        if (!problem.isEmpty() && !problem.equals(lastProblem)) getLogger().warning(problem); if (problem.isEmpty() && !lastProblem.isEmpty()) getLogger().info("Connected to the website again."); lastProblem = problem;
+    }
+    void read(JsonObject r) {
+        List<String> b = new ArrayList<>(); for (JsonElement e : r.getAsJsonArray("bosses")) b.add(e.getAsString()); bosses = b;
+        if (!r.has("reached") || r.get("reached").isJsonNull()) return; JsonObject g = r.getAsJsonObject("reached"); String id = g.get("id").getAsString();
+        if (id.equals(data.getString("last-goal"))) return; data.set("last-goal", id);
+        int m = Math.max(0, Math.min(1440, g.get("xp").getAsInt())); if (m > 0) data.set("xp-until", System.currentTimeMillis() + m * 60000L); save();
+        String title = g.get("title").getAsString().replace('\u00a7', ' ');
+        getServer().broadcastMessage(ChatColor.AQUA + "Community goal reached: " + ChatColor.WHITE + title + (m > 0 ? ChatColor.GOLD + " Double XP for " + m + " minutes!" : ""));
+        for (String c : getConfig().getStringList("goal-commands")) getServer().dispatchCommand(getServer().getConsoleSender(), c); // only commands from this server's own config
+    }
+
+    @Override public boolean onCommand(CommandSender s, Command c, String label, String[] a) {
+        if (!(s instanceof ConsoleCommandSender)) { s.sendMessage("Use this command in the server console."); return true; }
+        if (a.length == 2 && a[0].equalsIgnoreCase("key")) { getConfig().set("key", a[1].trim()); saveConfig(); state = "key saved, connecting"; lastProblem = ""; s.sendMessage("Key saved. The website gets its first data within 30 seconds. Check with: belink status"); }
+        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size());
+        else if (a.length == 1 && a[0].equalsIgnoreCase("vote")) { votes++; s.sendMessage("One vote counted."); } // for vote plugins that run console commands
+        else return false;
+        return true;
+    }
+}

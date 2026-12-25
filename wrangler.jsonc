@@ -2,7 +2,7 @@
   "name": "blue-elorian-website",
   "main": "src/worker.js",
   "compatibility_date": "2026-10-01",
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/", "/robots.txt", "/sitemap.xml", "/about", "/join", "/store", "/ranks", "/gear", "/map", "/leaderboard", "/events", "/news", "/gallery", "/rules", "/staff", "/faq", "/vote", "/support", "/panel", "/community", "/apply"] },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/", "/robots.txt", "/sitemap.xml", "/about", "/join", "/store", "/ranks", "/gear", "/map", "/leaderboard", "/events", "/news", "/gallery", "/rules", "/staff", "/faq", "/vote", "/support", "/panel", "/community", "/apply", "/player", "/bosses"] },
   "d1_databases": [{ "binding": "DB", "database_name": "blue-elorian" }],
   "observability": { "enabled": true }
 }

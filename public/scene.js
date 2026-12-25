@@ -18,7 +18,10 @@ void main(){vec3 c=S(ia,ma,ca,ha);if(x>0.){vec2 p=q*vec2(r.x/r.y,1.)*3.;float n=
  if(sn>0.){float a=0.;for(int n=0;n<4;n++){float f=float(n),z=7.+f*5.;vec2 p=q*vec2(r.x/r.y,1.)*z;p.y+=t*(1.5-f*.12);p.x+=sin(t*.5+f*2.+p.y*.6)*.35;vec2 i=floor(p),o=vec2(H(i+f),H(i+f+7.))-.5;a+=smoothstep(.13,.02,length(fract(p)-.5-o*.65))*step(.45,H(i+f+3.))*(.85-f*.14);}c=mix(c,vec3(.95,.98,1.),min(a,1.)*sn);}
  if(rn>0.){float a=0.;for(int n=0;n<3;n++){float f=float(n);vec2 p=q*vec2(r.x/r.y*(26.+f*14.),2.4+f*.8);p.x+=q.y*3.;p.y+=t*(4.6+f)+H(vec2(floor(p.x),f))*9.;vec2 i=floor(p),u=fract(p);a+=smoothstep(.09,.0,abs(u.x-.5))*smoothstep(.0,.5,u.y)*smoothstep(.62,.5,u.y)*step(.55,H(i+f*5.));}c=c*(1.-.18*rn)+vec3(.6,.75,.9)*a*.32*rn;}
  gl_FragColor=vec4(c,1.);}`;
-export async function startScene(cv, season = () => '') {
+// The shot for a Minecraft time of day: 0 night, 1 sunrise or sunset, 2 day.
+export const shotFor = t => t < 11500 ? 2 : t < 13200 ? 1 : t < 22800 ? 0 : 1;
+// season() gives the theme. world() gives {time, storm} of the real server, or null to cycle through the day.
+export async function startScene(cv, season = () => '', world = () => null) {
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return; // the still picture in style.css stays
   const g = cv.getContext('webgl', {antialias:false, alpha:false, powerPreference:'low-power'}); if (!g) return;
   const p = g.createProgram();
@@ -36,17 +39,19 @@ export async function startScene(cv, season = () => '') {
   };
   const load = async s => { [s.i, s.m] = await Promise.all([tex(`/bg/${s.n}.jpg`), tex(`/bg/${s.n}-m.jpg`)]); s.ok = true; };
   await load(SHOTS[0]); (async () => { await load(SHOTS[1]); await load(SHOTS[2]); })().catch(() => {});
-  const t0 = performance.now(); let last = 0, on = false, cur = 0, since = 0;
+  const t0 = performance.now(); let last = 0, on = false, cur = 0, since = 0, to = -1, wet = 0;
   const cover = (s, W, H, t) => { const z = 1.05 + .02 * Math.sin(t * .11), k = Math.max(W / s.i.w, H / s.i.h) * z, x = W / (s.i.w * k), y = H / (s.i.h * k); return [x, y, (1 - x) * Math.min(1, Math.max(0, s.fx + .04 * Math.sin(t * .07))), (1 - y) * .5]; };
   const bind = (s, n) => { g.activeTexture(g.TEXTURE0 + n); g.bindTexture(g.TEXTURE_2D, s.i.t); g.activeTexture(g.TEXTURE1 + n); g.bindTexture(g.TEXTURE_2D, s.m.t); };
   const tick = now => {
     if (document.hidden) { on = false; return; } requestAnimationFrame(tick); if (now - last < 32) return; last = now;
     const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(1.35, devicePixelRatio || 1), t = (now - t0) / 1000; if (!W) return;
     if (cv.width !== (W * d | 0) || cv.height !== (H * d | 0)) { cv.width = W * d; cv.height = H * d; g.viewport(0, 0, cv.width, cv.height); }
-    let A = SHOTS[cur], B = SHOTS[(cur + 1) % 3], x = B.ok ? Math.max(0, (t - since - HOLD) / FADE) : 0; if (!B.ok) since = Math.max(since, t - HOLD);
-    if (x >= 1) { cur = (cur + 1) % 3; since = t; A = SHOTS[cur]; B = SHOTS[(cur + 1) % 3]; x = 0; } if (!B.ok) B = A;
+    const live = world(), want = live ? shotFor(live.time) : (cur + 1) % 3; // a fade that has started is always finished
+    if (to < 0 && SHOTS[want].ok && (live ? want !== cur : t - since > HOLD)) { to = want; since = t; }
+    let A = SHOTS[cur], B = to < 0 ? A : SHOTS[to], x = to < 0 ? 0 : (t - since) / FADE;
+    if (x >= 1) { cur = to; to = -1; since = t; A = B = SHOTS[cur]; x = 0; }
     bind(A, 0); bind(B, 2); g.uniform4fv(U.ca, cover(A, W, H, t)); g.uniform4fv(U.cb, cover(B, W, H, t)); g.uniform1f(U.ha, A.h); g.uniform1f(U.hb, B.h);
-    g.uniform3fv(U.fl, A.f.map((v, i) => v + (B.f[i] - v) * x)); { const w = season(); g.uniform1f(U.sn, w === 'winter' ? .9 : 0); g.uniform1f(U.rn, w === 'rain' ? 1 : 0); if (w === 'eid') g.uniform3f(U.fl, 1.4, 1, .4); } g.uniform2f(U.r, W, H); g.uniform1f(U.t, t % 3600); g.uniform1f(U.x, x); g.drawArrays(g.TRIANGLES, 0, 3); cv.classList.add('on');
+    g.uniform3fv(U.fl, A.f.map((v, i) => v + (B.f[i] - v) * x)); { const w = season(), r = live ? live.storm : w === 'rain'; wet += ((r ? 1 : 0) - wet) * .03; if (wet < .01) wet = 0; g.uniform1f(U.sn, w === 'winter' ? .9 * (1 - wet) : 0); g.uniform1f(U.rn, wet); if (w === 'eid') g.uniform3f(U.fl, 1.4, 1, .4); if (w === 'halloween') g.uniform3f(U.fl, 1.5, .6, .15); } g.uniform2f(U.r, W, H); g.uniform1f(U.t, t % 3600); g.uniform1f(U.x, x); g.drawArrays(g.TRIANGLES, 0, 3); cv.classList.add('on');
   };
   const wake = () => { if (!on && !document.hidden) { on = true; requestAnimationFrame(tick); } };
   document.addEventListener('visibilitychange', wake); wake();

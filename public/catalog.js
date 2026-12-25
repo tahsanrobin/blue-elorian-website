@@ -41,6 +41,22 @@ export const METHODS = [['bkash','bKash'],['nagad','Nagad'],['rocket','Rocket'],
 
 // Pictures that can be chosen for an item in the staff area.
 export const IMGS = ['frost','glacier','lunar','elorian','starter','bundlemoon','bundleelorian','winter','key','key10','chest','coin1','coin2','coin3','hat','wings','fox','tag','armor','sword','pick','booster','cage','house','phone'];
+// Season by date in Bangladesh time. Eid follows the Islamic calendar by itself (start may differ by a day from the moon sighting).
+let moon; const islamic = t => { try { moon ||= new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', {month:'numeric', day:'numeric', timeZone:'Asia/Dhaka'}); const p = moon.formatToParts(t), g = k => Number(p.find(x => x.type === k)?.value); return [g('month'), g('day')]; } catch { return [0, 0]; } };
+export function seasonAt(t) {
+  const d = new Date(t + 6 * 36e5), k = (d.getUTCMonth() + 1) * 100 + d.getUTCDate(), [m, n] = islamic(t);
+  if (m === 9 && n >= 27 || m === 10 && n <= 6 || m === 12 && n >= 7 && n <= 14) return 'eid';
+  return k >= 1214 && k <= 1216 ? 'bijoy' : k >= 1217 || k <= 131 ? 'winter' : k >= 1024 && k <= 1031 ? 'halloween' : k >= 615 && k <= 831 ? 'rain' : '';
+}
+export const seasonNow = (set, now) => { const s = set.season || 'auto'; return s === 'auto' ? seasonAt(now) : s === 'off' ? '' : s; };
+export const OFFERS = {winter:'Winter', eid:'Eid', halloween:'Halloween', bijoy:'Victory Day', rain:'Rainy season'};
+export function saleNow(set, now) { // the owner's own sale first, then the offer of the season
+  if (Number(set.salePct) > 0 && Date.parse(set.saleEnds) > now) return {pct:Number(set.salePct), ends:Date.parse(set.saleEnds), name:''};
+  const s = seasonNow(set, now), pct = s ? Number(set['off_' + s]) || 0 : 0; if (!pct) return {pct:0};
+  let ends = 0; if ((set.season || 'auto') === 'auto') { const d0 = Math.floor((now + 6 * 36e5) / 864e5) * 864e5 - 6 * 36e5; for (let i = 1; i < 120; i++) if (seasonAt(d0 + i * 864e5) !== s) { ends = d0 + i * 864e5; break; } }
+  return {pct, ends, name:OFFERS[s]};
+}
+export const GOALS = [['votes','Votes','votes'],['mobs','Mobs defeated','mobs'],['blocks','Blocks mined','blocks'],['minutes','Hours played together','hours'],['hand','Counted by staff','points']];
 export function quote(cart, settings, coupon, now, items = ITEMS) {
   let sub = 0; const lines = [];
   for (const [id, q] of Object.entries(cart || {})) {
@@ -49,7 +65,7 @@ export function quote(cart, settings, coupon, now, items = ITEMS) {
     sub += i.p * n; lines.push({id, n:i.n, q:n, p:i.p});
   }
   if (!lines.length) return null;
-  const sale = Number(settings.salePct) > 0 && Date.parse(settings.saleEnds) > now ? Number(settings.salePct) : 0;
+  const sale = saleNow(settings, now).pct;
   const pct = Math.min(90, Math.max(sale, coupon ? coupon.pct : 0)); // the bigger discount counts, they do not add up
   const off = Math.floor(sub * pct / 100);
   return {lines, sub, pct, off, total: sub - off};

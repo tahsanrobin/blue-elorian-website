@@ -1,0 +1,19 @@
+# Address of the website, without a slash at the end.
+site: 'https://blue-elorian-website.itzsenpaigamerz.workers.dev'
+
+# Made on the website: Staff area > World > Connect the server.
+# Easiest way: type  belink key YOUR_KEY  in the server console.
+# Never share this key.
+key: ''
+
+# World whose time and weather the website shows. Empty = the main world.
+world: ''
+
+# A mob counts as a boss only if its name is in the website's boss list
+# and it has at least this much health. Stops fake bosses made with name tags.
+boss-min-health: 100
+
+# Console commands that run once when a community goal is reached. Example:
+# goal-commands:
+#   - 'crate key giveall moon 1'
+goal-commands: []
