@@ -21,7 +21,7 @@ const store = db => ({
     for (const k of ['money','play','kills','mobs']) if (p[k] > 0) o[k] = r[k] + 1; return o;
   },
   async tally(k) { return Object.fromEntries((await db.prepare("SELECT json_extract(data,'$.entry') e, COUNT(*) n FROM docs WHERE kind=? GROUP BY e").bind(k).all()).results.map(r => [r.e, r.n])); },
-  async hit(id, exp) { if (Math.random() < .02) await db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()).run(); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
+  async hit(id, exp) { if (Math.random() < .02) await db.batch([db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()), db.prepare("DELETE FROM docs WHERE kind IN ('session','code','newpass') AND at<?").bind(Date.now() - 864e5)]); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
 });
 async function status(ip) { // live player count, from the public mcstatus.io service
   try {
@@ -70,7 +70,7 @@ async function page(env, url, p) { // same page file, with the right title and d
   const set = v => ({element(e) { e.setAttribute('content', v); }});
   const out = new HTMLRewriter().on('title', {element(e) { e.setInnerContent(title); }}).on('meta[name=description]', set(desc)).on('meta[property="og:title"]', set(title)).on('meta[property="og:description"]', set(desc)).on('meta[property="og:url"]', set(link)).on('meta[property="og:image"]', set(url.origin + '/bg/night.jpg')).on('link[rel=canonical]', {element(e) { e.setAttribute('href', link); }})
     .on('head', {element(e) { if (p === 'home') e.append(`<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org', '@type':'WebSite', name:'Blue Elorian SMP', url:link})}</script>`, {html:true}); }}).transform(r);
-  const h = new Headers(out.headers); h.set('content-security-policy', CSP); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'strict-origin-when-cross-origin'); h.set('cache-control', 'no-cache'); h.delete('etag');
+  const h = new Headers(out.headers); h.set('content-security-policy', CSP); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'strict-origin-when-cross-origin'); h.set('strict-transport-security', 'max-age=31536000'); h.set('permissions-policy', 'camera=(), microphone=(), geolocation=()'); h.set('cache-control', 'no-cache'); h.delete('etag');
   return new Response(out.body, {status:r.status, headers:h});
 }
 const reply = (code, body, extra = {}) => new Response(JSON.stringify(body), {status:code, headers:{'content-type':'application/json; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', ...extra}});
@@ -80,7 +80,7 @@ export default {
     if (url.pathname === '/robots.txt') return new Response(`User-agent: *\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {headers:{'content-type':'text/plain'}});
     if (url.pathname === '/sitemap.xml') return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(PAGES).map(p => `<url><loc>${url.origin}${href(p)}</loc></url>`).join('')}</urlset>`, {headers:{'content-type':'application/xml'}});
     if (url.pathname === '/panel') { // the staff panel is its own page, with no link from the public site
-      const r = await env.ASSETS.fetch(new Request(url.origin + '/panel')), h = new Headers(r.headers); h.set('content-security-policy', CSP); h.set('x-robots-tag', 'noindex, nofollow'); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'no-referrer'); h.set('cache-control', 'no-store'); return new Response(r.body, {status:r.status, headers:h});
+      const r = await env.ASSETS.fetch(new Request(url.origin + '/panel')), h = new Headers(r.headers); h.set('content-security-policy', CSP); h.set('x-robots-tag', 'noindex, nofollow'); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'no-referrer'); h.set('strict-transport-security', 'max-age=31536000'); h.set('permissions-policy', 'camera=(), microphone=(), geolocation=()'); h.set('cache-control', 'no-store'); return new Response(r.body, {status:r.status, headers:h});
     }
     if (url.pathname === '/staff.js') return new Response('Not found', {status:404});
     const p = url.pathname === '/' ? 'home' : url.pathname.slice(1);

@@ -36,7 +36,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     const a = ranksOf(old), b = ranksOf(s.items); if (a.join() !== b.join()) s = {...s, perks:s.perks.map(([n, v]) => [n, b.map(id => a.includes(id) ? v[a.indexOf(id)] ?? 'no' : 'no')])};
     await store.put('shop', 'main', s, now);
   };
-  const limit = async (name, max, mins) => need(await store.hit(`${name}:${await sha(ip)}:${Math.floor(now / 60000 / mins)}`, now + mins * 60000) <= max, 'Too many tries. Please wait a while and try again.', 429);
+  const limit = async (name, max, mins) => need(await store.hit(`${name}:${await sha((setupKey || '') + ip)}:${Math.floor(now / 60000 / mins)}`, now + mins * 60000) <= max, 'Too many tries. Please wait a while and try again.', 429);
   const getCoupon = async c => { const k = text(c, 20).toUpperCase(); const x = k && await store.get('coupon', k); return x && x.active ? x : null; };
   const me = async lvl => {
     const s = token && await store.get('session', await sha(token));
@@ -129,11 +129,11 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   if (at === 'GET live') {
     const [w, bosses, kills, g] = await Promise.all([store.get('world', 'live'), bossList(), store.list('kill', 200), store.get('world', 'goal')]), on = w && now - w.at < 180000, top = {};
     for (const k of kills) top[k.by] = (top[k.by] || 0) + 1;
-    return {body:{now, world:on ? {time:w.time, at:w.at, storm:w.storm, thunder:w.thunder, names:w.names} : null, bosses, kills:kills.slice(0, 20), slayers:Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5), goal:goalPub(g)}};
+    return {body:{now, world:on ? {time:w.time, at:w.at, storm:w.storm, thunder:w.thunder} : null, bosses, kills:kills.slice(0, 20), slayers:Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5), goal:goalPub(g)}};
   }
   if (at === 'GET players') return {body:(await store.list('player', 24)).map(p => p.n)};
   const who = at.match(/^GET player\/(\.?[A-Za-z0-9_]{2,20})$/);
-  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, ...o} = p; return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, top:await store.places(p)}}; }
+  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, at:_seen, ...o} = p; /* when somebody was last online stays private */ return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, top:await store.places(p)}}; }
 
   // ---------- poll and build contest ----------
   const poll = async () => { const p = await store.get('community', 'poll'); return p && {...p, open:p.open && p.ends > now}; };

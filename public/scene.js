@@ -39,12 +39,14 @@ export async function startScene(cv, season = () => '', world = () => null) {
   };
   const load = async s => { [s.i, s.m] = await Promise.all([tex(`/bg/${s.n}.jpg`), tex(`/bg/${s.n}-m.jpg`)]); s.ok = true; };
   await load(SHOTS[0]); (async () => { await load(SHOTS[1]); await load(SHOTS[2]); })().catch(() => {});
-  const t0 = performance.now(); let last = 0, on = false, cur = 0, since = 0, to = -1, wet = 0;
+  const t0 = performance.now(); let last = 0, on = false, cur = 0, since = 0, to = -1, wet = 0, sharp = 1.35, gap = 32, slow = 0, count = 0;
   const cover = (s, W, H, t) => { const z = 1.05 + .02 * Math.sin(t * .11), k = Math.max(W / s.i.w, H / s.i.h) * z, x = W / (s.i.w * k), y = H / (s.i.h * k); return [x, y, (1 - x) * Math.min(1, Math.max(0, s.fx + .04 * Math.sin(t * .07))), (1 - y) * .5]; };
   const bind = (s, n) => { g.activeTexture(g.TEXTURE0 + n); g.bindTexture(g.TEXTURE_2D, s.i.t); g.activeTexture(g.TEXTURE1 + n); g.bindTexture(g.TEXTURE_2D, s.m.t); };
   const tick = now => {
-    if (document.hidden) { on = false; return; } requestAnimationFrame(tick); if (now - last < 32) return; last = now;
-    const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(1.35, devicePixelRatio || 1), t = (now - t0) / 1000; if (!W) return;
+    if (document.hidden) { on = false; return; } requestAnimationFrame(tick); if (now - last < gap) return;
+    slow += (Math.min(400, now - last) - gap - slow) * .08; last = now; // on a slow phone: fewer pixels first, then fewer pictures
+    if (++count > 60 && slow > 24) { count = 0; slow = 0; if (sharp > .6) sharp *= .7; else gap = 100; }
+    const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(sharp, devicePixelRatio || 1), t = (now - t0) / 1000; if (!W) return;
     if (cv.width !== (W * d | 0) || cv.height !== (H * d | 0)) { cv.width = W * d; cv.height = H * d; g.viewport(0, 0, cv.width, cv.height); }
     const live = world(), want = live ? shotFor(live.time) : (cur + 1) % 3; // a fade that has started is always finished
     if (to < 0 && SHOTS[want].ok && (live ? want !== cur : t - since > HOLD)) { to = want; since = t; }

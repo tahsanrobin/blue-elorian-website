@@ -77,3 +77,4 @@ body[data-season=halloween]{--ice:#ffc08a;--gold:#ffa24d}body[data-season=hallow
 .goal .top{gap:16px}.goal .top h3{min-width:0}.goal .top b{flex:none}#findPlayer button{flex:none;white-space:nowrap}#sale span+span{margin-left:2px}
 @media(max-width:860px){#sale{font-size:13px;padding-inline:8px}}
 body.staffsite{background:#071326}.staffsite .page{padding-top:100px;min-height:100vh}.staffsite #toast{bottom:28px}
+#view{min-height:100vh}
