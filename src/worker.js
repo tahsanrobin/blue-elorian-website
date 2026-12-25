@@ -1,5 +1,6 @@
 // The server part: runs on Cloudflare Workers and keeps the data in a D1 database.
 import {handle} from '../public/core.js';
+import {STAFF} from '../public/catalog.js';
 import {PAGES, href} from '../public/pages.js';
 let ready;
 const setup = db => ready ||= db.batch([
@@ -36,6 +37,15 @@ async function photo(db, id) {
   const s = atob(r.data.slice(1, -1)), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
   return new Response(b, {headers:{'content-type':'image/jpeg', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=31536000, immutable'}});
 }
+async function skin(db, name) { // Minecraft head, only for people on the staff page
+  const none = new Response('Not found', {status:404, headers:{'cache-control':'public, max-age=600'}});
+  const r = await db.prepare("SELECT data FROM docs WHERE kind='page' AND id='team'").first(), list = r ? JSON.parse(r.data) : STAFF.map(s => ({name:s[1]}));
+  if (!list.some(m => m.name === name)) return none;
+  try {
+    const f = await fetch(`https://mc-heads.net/avatar/${name}/96.png`, {cf:{cacheTtl:86400, cacheEverything:true}, signal:AbortSignal.timeout(5000)}); if (!f.ok || !(f.headers.get('content-type') || '').startsWith('image/png')) return none;
+    const b = await f.arrayBuffer(); return b.byteLength > 100000 ? none : new Response(b, {headers:{'content-type':'image/png', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=86400'}});
+  } catch { return none; }
+}
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 async function page(env, url, p) { // same page file, with the right title and description for each address
   const r = await env.ASSETS.fetch(new Request(url.origin + '/')), [title, desc] = PAGES[p], link = url.origin + href(p);
@@ -65,6 +75,7 @@ export default {
       } else if (request.method !== 'GET') return reply(405, {error:'Not allowed.'});
       await setup(env.DB);
       const shot = url.pathname.match(/^\/api\/photo\/([0-9a-f]{10,30})$/); if (shot) return photo(env.DB, shot[1]);
+      const head = url.pathname.match(/^\/api\/skin\/([A-Za-z0-9_]{3,16})$/); if (head) return skin(env.DB, head[1]);
       const token = (request.headers.get('cookie') || '').match(/(?:^|; )be_staff=([0-9a-f]{64})/)?.[1];
       const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});

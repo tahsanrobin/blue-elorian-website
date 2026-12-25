@@ -25,7 +25,7 @@ Apnar lagbe: Node.js (22 ba notun) ar ekta free Cloudflare account (https://dash
    Number faka rakhle oi payment method site-e dekhabe na.
 
 DAM BA ITEM BODLANO
-   public/catalog.js file Notepad-e khule dam ba lekha bodlan, save korun, tarpor abar:  npx wrangler deploy
+   Staff area > Shop. Code bodlate hobe na.
 
 NIJER PC-TE TEST
    .dev.vars name ekta file banan, bhitore likhun:  SETUP_KEY=test

@@ -1,6 +1,6 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // The preview runs the same code in the browser with an in-memory store.
-import {ITEMS, METHODS, BOARDS, quote} from './catalog.js';
+import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, quote} from './catalog.js';
 const LEVEL = {officer:1, admin:2, owner:3};
 export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about'];
 const PRIVATE = ['orderHook','newsHook']; // only the owner sees these
@@ -28,16 +28,23 @@ export async function handle(req, ctx) {
 
 async function route({method, path, body = {}, token, ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
   const at = `${method} ${path}`, S = (await store.get('settings', 'main')) || {};
+  const shop = async () => (await store.get('shop', 'main')) || {items:ITEMS, perks:PERKS.map(([n, v]) => [n, Array.isArray(v) ? v : [1, 2, 3, 4].map(k => k >= v ? 'yes' : 'no')])};
+  const ranksOf = l => l.filter(i => i.cat === 'ranks' && !i.off).map(i => i.id);
+  const saveShop = async (s, old) => { // when ranks move, their column in the rank table moves too
+    const a = ranksOf(old), b = ranksOf(s.items); if (a.join() !== b.join()) s = {...s, perks:s.perks.map(([n, v]) => [n, b.map(id => a.includes(id) ? v[a.indexOf(id)] ?? 'no' : 'no')])};
+    await store.put('shop', 'main', s, now);
+  };
   const limit = async (name, max, mins) => need(await store.hit(`${name}:${await sha(ip)}:${Math.floor(now / 60000 / mins)}`, now + mins * 60000) <= max, 'Too many tries. Please wait a while and try again.', 429);
   const getCoupon = async c => { const k = text(c, 20).toUpperCase(); const x = k && await store.get('coupon', k); return x && x.active ? x : null; };
   const me = async lvl => {
     const s = token && await store.get('session', await sha(token));
     need(s && s.exp > now, 'Please sign in again.', 401);
-    const u = await store.get('staff', s.user); need(u, 'Please sign in again.', 401);
+    const u = await store.get('staff', s.user); need(u && (u.ver || 0) === (s.ver || 0), 'Please sign in again.', 401);
     need(LEVEL[u.role] >= lvl, 'Your role cannot do this.', 403); return u;
   };
   const log = (u, what) => store.put('log', `${now}-${rand(4)}`, {who:u.name, what, at:now}, now);
-  const session = async id => { const t = rand(32); await store.put('session', await sha(t), {user:id, exp:now + 12 * 3600e3}, now); return t; };
+  const session = async (id, ver = 0) => { const t = rand(32); await store.put('session', await sha(t), {user:id, ver, exp:now + 12 * 3600e3}, now); return t; };
+  const setPass = async (u, pass) => { need(/^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); u.salt = rand(16); u.hash = await sha(u.salt + pass); u.ver = (u.ver || 0) + 1; await store.put('staff', u.name.toLowerCase(), u, u.made || now); };
   const makeStaff = async (name, pass, role) => {
     const n = text(name, 20); need(/^[A-Za-z0-9_]{3,20}$/.test(n), 'Staff names use 3 to 20 letters, numbers or underscores.');
     need(/^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); // the browser sends a slow hash, never the password
@@ -49,19 +56,20 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
   if (at === 'GET config') {
     const pub = {}; for (const k of SETTINGS) pub[k] = S[k] || '';
     const recent = (await store.list('order', 60)).filter(o => o.show && (o.status === 'approved' || o.status === 'delivered')).slice(0, 5).map(o => ({name:o.gift || o.ign, item:o.lines[0].n}));
-    return {body:{settings:pub, recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:(await store.get('boards', 'main')) || {}, now}};
+    const s = await shop();
+    return {body:{settings:pub, items:s.items.filter(i => !i.off).map(({cmd, ...i}) => i), perks:s.perks, rules:await store.get('page', 'rules'), faq:await store.get('page', 'faq'), team:await store.get('page', 'team'), recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:(await store.get('boards', 'main')) || {}, now}};
   }
   if (at === 'GET status') return {body:S.javaIp && status ? await status(S.javaIp) : {known:false}};
   if (at === 'GET discord') return {body:S.discordId && discord ? await discord(S.discordId) : {known:false}};
   if (at === 'POST quote') {
     await limit('quote', 200, 10); const c = await getCoupon(body.coupon);
-    need(!body.coupon || c, 'That code is not valid.'); const q = quote(body.cart, S, c, now); need(q, 'Your cart is empty.'); return {body:q};
+    need(!body.coupon || c, 'That code is not valid.'); const q = quote(body.cart, S, c, now, (await shop()).items); need(q, 'An item in your cart is no longer sold. Reload the page.'); return {body:q};
   }
   if (at === 'POST orders') {
     await limit('order', 8, 60);
     const ign = gameName(body.ign, body.edition), gift = body.gift ? gameName(body.gift, body.giftEdition || body.edition) : '';
     const c = await getCoupon(body.coupon); need(!body.coupon || c, 'That code is not valid.');
-    const q = quote(body.cart, S, c, now); need(q, 'Your cart is empty.');
+    const all = (await shop()).items, q = quote(body.cart, S, c, now, all); need(q, 'An item in your cart is no longer sold. Reload the page.');
     need(METHODS.some(m => m[0] === body.method), 'Choose a payment method.');
     const contact = text(body.contact, 80); need(contact.length >= 3, 'Add an email or Discord name so staff can reach you.');
     let trx = '', last4 = ''; const id = code('BE');
@@ -71,7 +79,7 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
       last4 = text(body.last4, 4); need(/^\d{4}$/.test(last4), 'Enter the last 4 digits of the number you paid from.');
       need(await store.add('trx', `${body.method}:${trx}`, {order:id}, now), 'This transaction ID was already used.');
     }
-    const o = {id, ign, gift, contact, lines:q.lines, sub:q.sub, off:q.off, total:q.total, coupon:c ? c.id : '', method:body.method, trx, last4, show:!!body.show, status:'waiting', at:now};
+    const o = {id, ign, gift, contact, lines:q.lines, cmds:q.lines.map(l => all.find(i => i.id === l.id).cmd).filter(Boolean).map(x => x.replaceAll('{player}', gift || ign)), sub:q.sub, off:q.off, total:q.total, coupon:c ? c.id : '', method:body.method, trx, last4, show:!!body.show, status:'waiting', at:now};
     await store.put('order', id, o, now);
     if (S.orderHook && notify) await notify(S.orderHook, `New order ${id}: ${o.lines.map(l => `${l.q} x ${l.n}`).join(', ')} for ${gift || ign}, ${o.total} taka by ${o.method}. Open the staff area to check it.`);
     return {body:pubOrder(o)};
@@ -98,10 +106,51 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
   if (at === 'POST staff/login') {
     await limit('login', 10, 15); const id = text(body.name, 20).toLowerCase(), u = await store.get('staff', id);
     const h = await sha((u ? u.salt : 'x') + String(body.pass || '')); need(u && h === u.hash, 'Wrong name or password.', 401);
-    return {token:await session(id), body:{name:u.name, role:u.role}};
+    return {token:await session(id, u.ver), body:{name:u.name, role:u.role}};
   }
   if (at === 'POST staff/logout') { if (token) await store.del('session', await sha(token)); return {token:'', body:{ok:true}}; }
   if (at === 'GET staff/me') { const u = await me(1); return {body:{name:u.name, role:u.role}}; }
+
+  if (at === 'POST staff/password') {
+    const u = await me(1); await limit('login', 10, 15); need(await sha(u.salt + String(body.old || '')) === u.hash, 'Your current password is wrong.', 403);
+    await setPass(u, body.pass); await log(u, 'Changed their password'); return {token:await session(u.name.toLowerCase(), u.ver), body:{ok:true}};
+  }
+  if (at === 'POST staff/team/password') {
+    const u = await me(3), x = await store.get('staff', text(body.name, 20).toLowerCase()); need(x && x.role !== 'owner', 'Use My account to change the owner password.');
+    await setPass(x, body.pass); await log(u, `Set a new password for ${x.name}`); return {body:{ok:true}};
+  }
+
+  // ---------- shop and pages ----------
+  if (at === 'GET staff/shop') { await me(3); return {body:await shop()}; }
+  if (at === 'POST staff/shop/item') {
+    const u = await me(3), s = await shop(), old = s.items.find(i => i.id === body.id), p = Number(body.p), was = Number(body.was || 0), cmd = text(body.cmd, 200).replace(/^\//, '');
+    const d = String(body.d || '').slice(0, 1200).split('\n').map(x => text(x, 120)).filter(Boolean).slice(0, 12), n = text(body.n, 40);
+    need(n && d.length, 'Add a name and at least one line about what the buyer gets.');
+    need(Number.isInteger(p) && p >= 1 && p <= 100000, 'The price must be a whole number from 1 to 100000.');
+    need(!was || (Number.isInteger(was) && was > p && was <= 200000), 'The old price must be higher than the price, or empty.');
+    need(CATS.some(c => c[0] === body.cat) && IMGS.includes(body.img), 'Choose a category and a picture.');
+    need(!cmd || cmd.includes('{player}'), 'The command must contain {player}.'); need(old || s.items.length < 80, 'The shop is full.');
+    const i = {id:old ? old.id : 'i' + rand(4), cat:body.cat, n, p, img:body.img, d}; if (was) i.was = was; if (cmd) i.cmd = cmd; if (body.off) i.off = true;
+    await saveShop({...s, items:old ? s.items.map(x => x.id === i.id ? i : x) : [...s.items, i]}, s.items); await log(u, `Saved shop item ${n}, ${p} taka`); return {body:i};
+  }
+  if (at === 'POST staff/shop/delete') { const u = await me(3), s = await shop(), i = s.items.find(x => x.id === body.id); need(i, 'Item not found.', 404); await saveShop({...s, items:s.items.filter(x => x !== i)}, s.items); await log(u, `Deleted shop item ${i.n}`); return {body:{ok:true}}; }
+  if (at === 'POST staff/shop/up') { const u = await me(3), s = await shop(), k = s.items.findIndex(x => x.id === body.id); need(k >= 0, 'Item not found.', 404); let j = k - 1; while (j >= 0 && s.items[j].cat !== s.items[k].cat) j--; if (j >= 0) { const l = [...s.items]; [l[j], l[k]] = [l[k], l[j]]; await saveShop({...s, items:l}, s.items); await log(u, `Moved ${l[j].n} up`); } return {body:{ok:true}}; }
+  if (at === 'POST staff/shop/perks') {
+    const u = await me(3), s = await shop(), c = s.items.filter(i => i.cat === 'ranks' && !i.off).length;
+    const perks = text2(body.text).map(l => { const x = l.split('|').map(y => text(y, 40)); need(x.length === c + 1 && x.every(Boolean), `Write "${x[0]}" with ${c} values, one for each rank, with | between them.`); return [x[0], x.slice(1)]; });
+    await saveShop({...s, perks}, s.items); await log(u, 'Changed the rank table'); return {body:{ok:true}};
+  }
+  if (at === 'POST staff/page') {
+    const u = await me(2), id = body.id; let v;
+    if (id === 'rules' || id === 'faq') {
+      v = String(body.text || '').replace(/\r/g, '').slice(0, 12000).split(/\n\s*\n/).map(b => { const [t, ...x] = b.trim().split('\n'); return [text(t, 140), text(x.join(' '), 700)]; }).filter(x => x[0]).slice(0, 40);
+      need(v.length && v.every(x => x[1]), 'Each part needs a title line and a text line below it, then an empty line.');
+    } else {
+      need(id === 'team' && u.role === 'owner' && Array.isArray(body.list) && body.list.length <= 40, 'Only the owner can change the staff page.', 403);
+      v = body.list.map(m => ({role:text(m.role, 30), name:text(m.name, 30), about:text(m.about, 160)})); need(v.every(m => m.role && m.name), 'Every person needs a role and a name.');
+    }
+    await store.put('page', id, v, now); await log(u, `Changed the ${id} page`); return {body:v};
+  }
 
   // ---------- staff work ----------
   if (at === 'GET staff/tickets') { await me(1); return {body:await store.list('ticket', 100)}; }
@@ -164,7 +213,7 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
   throw new Err(404, 'Not found.');
 }
 const pubOrder = o => ({id:o.id, ign:o.ign, gift:o.gift, lines:o.lines, total:o.total, off:o.off, method:o.method, status:o.status, note:o.note || '', at:o.at});
-const commands = o => o.lines.flatMap(l => { const i = ITEMS.find(x => x.id === l.id); return i && i.cmd ? [i.cmd.replaceAll('{player}', o.gift || o.ign)] : []; });
+const commands = o => o.cmds || o.lines.flatMap(l => { const i = ITEMS.find(x => x.id === l.id); return i && i.cmd ? [i.cmd.replaceAll('{player}', o.gift || o.ign)] : []; });
 
 export function memoryStore() {
   const m = new Map(), hits = new Map(), k = (a, b) => a + '/' + b, copy = x => x === undefined ? null : JSON.parse(JSON.stringify(x));

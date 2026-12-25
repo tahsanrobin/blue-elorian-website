@@ -1,4 +1,5 @@
-// Items, prices (in taka) and texts. Change this file to change the shop.
+// Starting items, prices (in taka) and texts. After the owner saves a change in
+// Staff area > Shop or Pages, the saved version in the database is used instead.
 // cmd = console command staff run after payment. {player} becomes the player name.
 // Only the ranks have a command (for the LuckPerms plugin). Leave '' to give an item by hand.
 export const CATS = [['ranks','Ranks'],['bundles','Bundles'],['keys','Crate keys'],['coins','Coins'],['cosmetics','Cosmetics'],['skins','Armor and tool skins'],['boosters','Boosters']];
@@ -38,10 +39,12 @@ export const STAFF = [['Owner','Xenoryx_yt','Runs the server and makes the final
 export const COMMANDS = [['officer','/warn {player} {reason}','Give a warning'],['officer','/mute {player} 1h {reason}','Mute for one hour'],['officer','/kick {player} {reason}','Remove from the server'],['admin','/tempban {player} 3d {reason}','Ban for three days'],['admin','/ban {player} {reason}','Ban until an appeal'],['admin','/unban {player}','Lift a ban'],['owner','/lp user {player} parent add {rank}','Give a rank (LuckPerms)'],['owner','/lp user {player} parent remove {rank}','Take a rank away (LuckPerms)']];
 export const METHODS = [['bkash','bKash'],['nagad','Nagad'],['rocket','Rocket'],['discord','Discord ticket']];
 
-export function quote(cart, settings, coupon, now) {
+// Pictures that can be chosen for an item in the staff area.
+export const IMGS = ['frost','glacier','lunar','elorian','starter','bundlemoon','bundleelorian','winter','key','key10','chest','coin1','coin2','coin3','hat','wings','fox','tag','armor','sword','pick','booster','cage','house','phone'];
+export function quote(cart, settings, coupon, now, items = ITEMS) {
   let sub = 0; const lines = [];
   for (const [id, q] of Object.entries(cart || {})) {
-    const i = ITEMS.find(x => x.id === id), n = Number(q);
+    const i = items.find(x => x.id === id && !x.off), n = Number(q);
     if (!i || !Number.isInteger(n) || n < 1 || n > 20) return null;
     sub += i.p * n; lines.push({id, n:i.n, q:n, p:i.p});
   }
