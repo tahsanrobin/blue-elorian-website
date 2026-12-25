@@ -11,6 +11,8 @@ export const PAGES = {
   events:['Events | Blue Elorian SMP','Upcoming server events with dates and countdowns.'],
   news:['News and updates | Blue Elorian SMP','The latest announcements from Blue Elorian SMP.'],
   gallery:['Gallery | Blue Elorian SMP','Screenshots and builds from the server.'],
+  community:['Community | Blue Elorian SMP','Vote in the poll, enter the build contest and pick your favourite builds.'],
+  apply:['Join the staff | Blue Elorian SMP','Apply for the staff team of Blue Elorian SMP.'],
   rules:['Server rules | Blue Elorian SMP','Short and fair rules for everyone on the server.'],
   staff:['Staff team | Blue Elorian SMP','Meet the staff and apply to join the team.'],
   faq:['FAQ | Blue Elorian SMP','Answers about joining, buying, voting and getting help.'],

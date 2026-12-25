@@ -1,8 +1,9 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
-// The preview runs the same code in the browser with an in-memory store.
+// 
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, quote} from './catalog.js';
 const LEVEL = {officer:1, admin:2, owner:3};
-export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about'];
+export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply'];
+export const SEASONS = ['auto','off','winter','eid','rain','bijoy'];
 const PRIVATE = ['orderHook','newsHook']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('');
@@ -26,7 +27,7 @@ export async function handle(req, ctx) {
   catch (e) { if (e instanceof Err) return {status:e.status, body:{error:e.message}}; throw e; }
 }
 
-async function route({method, path, body = {}, token, ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
+async function route({method, path, body = {}, token, dev, ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify}) {
   const at = `${method} ${path}`, S = (await store.get('settings', 'main')) || {};
   const shop = async () => (await store.get('shop', 'main')) || {items:ITEMS, perks:PERKS.map(([n, v]) => [n, Array.isArray(v) ? v : [1, 2, 3, 4].map(k => k >= v ? 'yes' : 'no')])};
   const ranksOf = l => l.filter(i => i.cat === 'ranks' && !i.off).map(i => i.id);
@@ -84,10 +85,35 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
     if (S.orderHook && notify) await notify(S.orderHook, `New order ${id}: ${o.lines.map(l => `${l.q} x ${l.n}`).join(', ')} for ${gift || ign}, ${o.total} taka by ${o.method}. Open the staff area to check it.`);
     return {body:pubOrder(o)};
   }
+  // ---------- poll and build contest ----------
+  const poll = async () => { const p = await store.get('community', 'poll'); return p && {...p, open:p.open && p.ends > now}; };
+  const contest = () => store.get('community', 'contest');
+  if (at === 'GET community') {
+    const p = await poll(), c = await contest(), out = {poll:null, contest:null};
+    if (p) { const v = await store.tally('vote:' + p.id); out.poll = {...p, votes:p.options.map((_, i) => v[i] || 0), mine:dev ? (await store.get('vote:' + p.id, dev))?.entry ?? null : null}; }
+    if (c) { const v = await store.tally('vote:' + c.id); out.contest = {...c, entries:(await store.list('entry:' + c.id, 80)).filter(e => e.ok).map(({id, ign, title, photo}) => ({id, ign, title, photo, votes:v[id] || 0})), mine:dev ? (await store.get('vote:' + c.id, dev))?.entry ?? null : null}; }
+    return {body:out};
+  }
+  if (at === 'POST community/vote') {
+    let entry; const p = await poll(), c = await contest();
+    if (p && body.id === p.id) { entry = Number(body.entry); need(p.open, 'This poll has ended.'); need(Number.isInteger(entry) && entry >= 0 && entry < p.options.length, 'Choose an answer.'); }
+    else { need(c && body.id === c.id, 'This vote is no longer open.'); need(c.ends > now, 'Voting has ended.'); const e = await store.get('entry:' + c.id, text(body.entry, 40)); need(e && e.ok, 'This build is no longer in the contest.'); entry = e.id; }
+    const d = dev || rand(16); need(!(await store.get('vote:' + body.id, d)), 'You already voted here.');
+    await limit('vote:' + body.id, 5, 43200); need(await store.add('vote:' + body.id, d, {entry}, now), 'You already voted here.'); return {dev:d, body:{ok:true}};
+  }
+  if (at === 'POST contest/entry') {
+    const c = await contest(); need(c && c.closes > now, 'The contest does not take new builds right now.');
+    const ign = gameName(body.ign, body.edition), title = text(body.title, 60), b = String(body.data || ''); need(title.length >= 3, 'Give your build a name.');
+    need(/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(b) && b.length <= 700000, 'This picture could not be used. Try another one.');
+    await limit('entry', 3, 1440); need((await store.list('entry:' + c.id, 80)).length < 80, 'The contest is full.');
+    need(await store.add('entrant:' + c.id, ign.toLowerCase(), {}, now), 'This player already sent a build.');
+    const id = `${now}${rand(8)}`; await store.put('photodata', id, b, now); await store.put('entry:' + c.id, id, {id, ign, title, photo:id, ok:false, at:now}, now);
+    if (S.orderHook && notify) await notify(S.orderHook, `New build for the contest from ${ign}. Open the staff area to check it.`); return {body:{ok:true}};
+  }
   let m;
   if ((m = at.match(/^GET orders\/(BE-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const o = await store.get('order', m[1]); need(o, 'No order with that number.', 404); return {body:pubOrder(o)}; }
   if (at === 'POST tickets') {
-    await limit('ticket', 5, 60);
+    await limit('ticket', 5, 60); need(body.topic !== 'Staff application' || S.apply !== 'closed', 'We are not taking applications right now.');
     const t = {id:code('T'), name:text(body.name, 20), contact:text(body.contact, 80), topic:text(body.topic, 40), msg:text(body.msg, 1500), status:'open', reply:'', at:now};
     need(t.name.length >= 3 && t.contact.length >= 3 && t.msg.length >= 10, 'Fill in your name, a contact and at least one full sentence.');
     await store.put('ticket', t.id, t, now);
@@ -152,10 +178,29 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
     await store.put('page', id, v, now); await log(u, `Changed the ${id} page`); return {body:v};
   }
 
+  if (at === 'GET staff/community') { await me(2); const c = await contest(); return {body:c ? await store.list('entry:' + c.id, 80) : []}; }
+  if (at === 'POST staff/poll') {
+    const u = await me(2);
+    if (body.stop) { const p = await store.get('community', 'poll'); need(p, 'There is no poll.'); await store.put('community', 'poll', {...p, open:false}, now); await log(u, 'Ended the poll'); return {body:{ok:true}}; }
+    const q = text(body.q, 140), options = text2(body.options).map(x => text(x, 60)).slice(0, 6), days = Number(body.days); need(q && options.length >= 2 && new Set(options).size === options.length, 'Add a question and 2 to 6 different answers.'); need(Number.isInteger(days) && days >= 1 && days <= 60, 'Choose 1 to 60 days.');
+    await store.put('community', 'poll', {id:'p' + now, q, options, open:true, ends:now + days * 864e5}, now); await log(u, `Started a poll: ${q}`); return {body:{ok:true}};
+  }
+  if (at === 'POST staff/contest') {
+    const u = await me(2), old = await contest(), title = text(body.title, 80), about = text(body.text, 600), closes = Number(body.closes), ends = Number(body.ends);
+    need(title && about && closes > now - 864e5 && ends > now && ends >= closes && ends < now + 200 * 864e5, 'Add a title, a text, and an end of voting that is after the last day to send builds.');
+    const c = {id:body.keep && old ? old.id : 'c' + now, title, text:about, closes, ends}; await store.put('community', 'contest', c, now); await log(u, `Saved the contest: ${title}`); return {body:c};
+  }
+  if (at === 'POST staff/entry') {
+    const u = await me(2), c = await contest(), e = c && await store.get('entry:' + c.id, text(body.id, 40)); need(e, 'Build not found.', 404);
+    if (body.remove) { await store.del('entry:' + c.id, e.id); await store.del('photodata', e.photo); await store.del('entrant:' + c.id, e.ign.toLowerCase()); await log(u, `Removed a build from ${e.ign}`); }
+    else { await store.put('entry:' + c.id, e.id, {...e, ok:true}, e.at); await log(u, `Approved a build from ${e.ign}`); }
+    return {body:{ok:true}};
+  }
+
   // ---------- staff work ----------
-  if (at === 'GET staff/tickets') { await me(1); return {body:await store.list('ticket', 100)}; }
+  if (at === 'GET staff/tickets') { const u = await me(1); return {body:(await store.list('ticket', 100)).filter(t => LEVEL[u.role] > 1 || t.topic !== 'Staff application')}; }
   if (at === 'POST staff/ticket') {
-    const u = await me(1), t = await store.get('ticket', text(body.id, 20)); need(t, 'Ticket not found.', 404);
+    const u = await me(1), t = await store.get('ticket', text(body.id, 20)); need(t && (LEVEL[u.role] > 1 || t.topic !== 'Staff application'), 'Ticket not found.', 404);
     t.reply = text(body.reply, 1500); t.status = body.close ? 'closed' : 'answered'; t.by = u.name; await store.put('ticket', t.id, t, t.at); await log(u, `Answered ticket ${t.id}`); return {body:t};
   }
   if (at === 'GET staff/orders') { await me(2); return {body:(await store.list('order', 200)).map(o => ({...o, commands:commands(o)}))}; }
@@ -204,6 +249,8 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
       if (LINKS.includes(k) && v) { let url; try { url = new URL(v); } catch {} need(url && url.protocol === 'https:', `The ${k} link must start with https://`); }
       if ((k === 'javaIp' || k === 'bedrockIp') && v) need(/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v), 'The server address can only have letters, numbers, dots and a port.');
       if (['bkash','nagad','rocket'].includes(k) && v) need(/^01\d{9,10}$/.test(v), 'Payment numbers start with 01 and have 11 digits (Rocket can have 12).');
+      if (k === 'season' && v) need(SEASONS.includes(v), 'Choose a season from the list.');
+      if (k === 'apply' && v) need(v === 'open' || v === 'closed', 'Choose open or closed.');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
       n[k] = v;
     }
@@ -214,15 +261,3 @@ async function route({method, path, body = {}, token, ip = ''}, {store, now = Da
 }
 const pubOrder = o => ({id:o.id, ign:o.ign, gift:o.gift, lines:o.lines, total:o.total, off:o.off, method:o.method, status:o.status, note:o.note || '', at:o.at});
 const commands = o => o.cmds || o.lines.flatMap(l => { const i = ITEMS.find(x => x.id === l.id); return i && i.cmd ? [i.cmd.replaceAll('{player}', o.gift || o.ign)] : []; });
-
-export function memoryStore() {
-  const m = new Map(), hits = new Map(), k = (a, b) => a + '/' + b, copy = x => x === undefined ? null : JSON.parse(JSON.stringify(x));
-  return {
-    async get(a, b) { return copy(m.get(k(a, b))?.v); },
-    async put(a, b, v, at) { m.set(k(a, b), {a, v:copy(v), at}); },
-    async add(a, b, v, at) { if (m.has(k(a, b))) return false; m.set(k(a, b), {a, v:copy(v), at}); return true; },
-    async del(a, b) { m.delete(k(a, b)); },
-    async list(a, n) { return [...m.values()].filter(x => x.a === a).sort((x, y) => y.at - x.at).slice(0, n).map(x => copy(x.v)); },
-    async hit(key) { const n = (hits.get(key) || 0) + 1; hits.set(key, n); return n; }
-  };
-}

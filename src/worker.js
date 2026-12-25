@@ -14,6 +14,7 @@ const store = db => ({
   async add(k, id, v, at) { const r = await db.prepare('INSERT INTO docs VALUES (?,?,?,?) ON CONFLICT DO NOTHING').bind(k, id, JSON.stringify(v), at).run(); return r.meta.changes > 0; },
   async del(k, id) { await db.prepare('DELETE FROM docs WHERE kind=? AND id=?').bind(k, id).run(); },
   async list(k, n) { return (await db.prepare('SELECT data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => JSON.parse(r.data)); },
+  async tally(k) { return Object.fromEntries((await db.prepare("SELECT json_extract(data,'$.entry') e, COUNT(*) n FROM docs WHERE kind=? GROUP BY e").bind(k).all()).results.map(r => [r.e, r.n])); },
   async hit(id, exp) { if (Math.random() < .02) await db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()).run(); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
 });
 async function status(ip) { // live player count, from the public mcstatus.io service
@@ -69,7 +70,7 @@ export default {
       if (request.method === 'POST') {
         if (!(request.headers.get('content-type') || '').startsWith('application/json')) return reply(415, {error:'Send JSON.'});
         const origin = request.headers.get('origin'); if (origin && origin !== url.origin) return reply(403, {error:'Wrong site.'});
-        const t = await request.text(); if (t.length > (url.pathname === '/api/staff/photo' ? 720000 : 20000)) return reply(413, {error:'Too long.'});
+        const t = await request.text(); if (t.length > (['/api/staff/photo', '/api/contest/entry'].includes(url.pathname) ? 720000 : 20000)) return reply(413, {error:'Too long.'});
         try { body = JSON.parse(t); } catch { return reply(400, {error:'Bad JSON.'}); }
         if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, {error:'Bad JSON.'});
       } else if (request.method !== 'GET') return reply(405, {error:'Not allowed.'});
@@ -77,7 +78,8 @@ export default {
       const shot = url.pathname.match(/^\/api\/photo\/([0-9a-f]{10,30})$/); if (shot) return photo(env.DB, shot[1]);
       const head = url.pathname.match(/^\/api\/skin\/([A-Za-z0-9_]{3,16})$/); if (head) return skin(env.DB, head[1]);
       const token = (request.headers.get('cookie') || '').match(/(?:^|; )be_staff=([0-9a-f]{64})/)?.[1];
-      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
+      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
+      if (r.dev) return reply(r.status, r.body, {'set-cookie':`be_dev=${r.dev}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000`});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});
     } catch (e) { console.error(e); return reply(500, {error:'Something went wrong on the server. Please try again.'}); }
   }

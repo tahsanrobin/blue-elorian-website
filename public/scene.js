@@ -2,7 +2,7 @@
 // Mask colours: red = water, green = sky, blue = grass.
 const SHOTS = [{n:'night',h:.67,fx:.86,f:[1,.8,.45]},{n:'sunset',h:.37,fx:.66,f:[1,.85,.55]},{n:'day',h:.75,fx:.5,f:[0,0,0]}];
 const HOLD = 11, FADE = 4;
-const FRAG = `precision highp float;varying vec2 q;uniform sampler2D ia,ma,ib,mb;uniform vec4 ca,cb;uniform vec2 r;uniform float t,x,ha,hb;uniform vec3 fl;
+const FRAG = `precision highp float;varying vec2 q;uniform sampler2D ia,ma,ib,mb;uniform vec4 ca,cb;uniform vec2 r;uniform float t,x,ha,hb;uniform vec3 fl;uniform float sn,rn;
 float H(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5);}
 float N(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(H(i),H(i+vec2(1,0)),f.x),mix(H(i+vec2(0,1)),H(i+1.),f.x),f.y);}
 vec3 S(sampler2D i,sampler2D m,vec4 c,float h){
@@ -15,8 +15,10 @@ vec3 S(sampler2D i,sampler2D m,vec4 c,float h){
  return c0;}
 void main(){vec3 c=S(ia,ma,ca,ha);if(x>0.){vec2 p=q*vec2(r.x/r.y,1.)*3.;float n=N(p+t*.05)*.6+N(p*2.3)*.4;c=mix(c,S(ib,mb,cb,hb),smoothstep(0.,1.,x*1.8-.4+(n-.5)*.8));}
  for(int n=0;n<14;n++){float f=float(n);vec2 b=vec2(H(vec2(f,1.))+.03*sin(t*.5+f*2.),fract(H(f+vec2(9.,2.))+t*.012*(.5+H(vec2(f,3.)))));vec2 v=(q-b)*r;float a=dot(v,v);c+=fl*(.7/(1.+a*.3))*(.5+.5*sin(t*1.3+f*5.))*smoothstep(2500.,0.,a);}
+ if(sn>0.){float a=0.;for(int n=0;n<4;n++){float f=float(n),z=7.+f*5.;vec2 p=q*vec2(r.x/r.y,1.)*z;p.y+=t*(1.5-f*.12);p.x+=sin(t*.5+f*2.+p.y*.6)*.35;vec2 i=floor(p),o=vec2(H(i+f),H(i+f+7.))-.5;a+=smoothstep(.13,.02,length(fract(p)-.5-o*.65))*step(.45,H(i+f+3.))*(.85-f*.14);}c=mix(c,vec3(.95,.98,1.),min(a,1.)*sn);}
+ if(rn>0.){float a=0.;for(int n=0;n<3;n++){float f=float(n);vec2 p=q*vec2(r.x/r.y*(26.+f*14.),2.4+f*.8);p.x+=q.y*3.;p.y+=t*(4.6+f)+H(vec2(floor(p.x),f))*9.;vec2 i=floor(p),u=fract(p);a+=smoothstep(.09,.0,abs(u.x-.5))*smoothstep(.0,.5,u.y)*smoothstep(.62,.5,u.y)*step(.55,H(i+f*5.));}c=c*(1.-.18*rn)+vec3(.6,.75,.9)*a*.32*rn;}
  gl_FragColor=vec4(c,1.);}`;
-export async function startScene(cv) {
+export async function startScene(cv, season = () => '') {
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return; // the still picture in style.css stays
   const g = cv.getContext('webgl', {antialias:false, alpha:false, powerPreference:'low-power'}); if (!g) return;
   const p = g.createProgram();
@@ -24,7 +26,7 @@ export async function startScene(cv) {
   g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) return; g.useProgram(p);
   g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), g.STATIC_DRAW);
   const a = g.getAttribLocation(p, 'a'); g.enableVertexAttribArray(a); g.vertexAttribPointer(a, 2, g.FLOAT, false, 0, 0);
-  const U = {}; for (const n of ['ia','ma','ib','mb','ca','cb','r','t','x','ha','hb','fl']) U[n] = g.getUniformLocation(p, n);
+  const U = {}; for (const n of ['ia','ma','ib','mb','ca','cb','r','t','x','ha','hb','fl','sn','rn']) U[n] = g.getUniformLocation(p, n);
   ['ia','ma','ib','mb'].forEach((n, i) => g.uniform1i(U[n], i));
   const tex = async f => {
     const res = await fetch(f); if (!res.ok) throw new Error(f); const b = await createImageBitmap(await res.blob()), t = g.createTexture();
@@ -44,7 +46,7 @@ export async function startScene(cv) {
     let A = SHOTS[cur], B = SHOTS[(cur + 1) % 3], x = B.ok ? Math.max(0, (t - since - HOLD) / FADE) : 0; if (!B.ok) since = Math.max(since, t - HOLD);
     if (x >= 1) { cur = (cur + 1) % 3; since = t; A = SHOTS[cur]; B = SHOTS[(cur + 1) % 3]; x = 0; } if (!B.ok) B = A;
     bind(A, 0); bind(B, 2); g.uniform4fv(U.ca, cover(A, W, H, t)); g.uniform4fv(U.cb, cover(B, W, H, t)); g.uniform1f(U.ha, A.h); g.uniform1f(U.hb, B.h);
-    g.uniform3fv(U.fl, A.f.map((v, i) => v + (B.f[i] - v) * x)); g.uniform2f(U.r, W, H); g.uniform1f(U.t, t % 3600); g.uniform1f(U.x, x); g.drawArrays(g.TRIANGLES, 0, 3); cv.classList.add('on');
+    g.uniform3fv(U.fl, A.f.map((v, i) => v + (B.f[i] - v) * x)); { const w = season(); g.uniform1f(U.sn, w === 'winter' ? .9 : 0); g.uniform1f(U.rn, w === 'rain' ? 1 : 0); if (w === 'eid') g.uniform3f(U.fl, 1.4, 1, .4); } g.uniform2f(U.r, W, H); g.uniform1f(U.t, t % 3600); g.uniform1f(U.x, x); g.drawArrays(g.TRIANGLES, 0, 3); cv.classList.add('on');
   };
   const wake = () => { if (!on && !document.hidden) { on = true; requestAnimationFrame(tick); } };
   document.addEventListener('visibilitychange', wake); wake();
