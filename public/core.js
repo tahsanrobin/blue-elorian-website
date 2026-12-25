@@ -97,7 +97,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     need(id, 'No id.');
     if (last?.id !== id) { // the same message can arrive twice when an answer got lost
       const c = body.counts || {}; g = await store.get('world', 'goal'); if (g && g.type !== 'hand') g = await addGoal(int(c[g.type], 1e6));
-      for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) await store.put('player', p.n.toLowerCase(), {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, at:now}, now);
+      for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) await store.put('player', p.n.toLowerCase(), {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...(typeof p.money === 'number' ? {money:int(p.money, 1e15)} : {}), first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, at:now}, now);
       for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; await store.put('kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t); }
       await store.put('world', 'live', {id, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now);
     } else g = await store.get('world', 'goal');

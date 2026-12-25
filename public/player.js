@@ -7,7 +7,7 @@ function plain() { // for players without skin data
   f('#2f6fae', 20, 20, 8, 12); f('#8fd8ff', 23, 20, 2, 12); for (const [x, y] of [[44, 20], [36, 52]]) { f('#2f6fae', x, y, 4, 5); f('#d9a887', x, y + 5, 4, 7); } for (const [x, y] of [[4, 20], [20, 52]]) { f('#1c2f50', x, y, 4, 9); f('#5b6b85', x, y + 9, 4, 3); } return c;
 }
 function body(g, s, slim, x, y, k) { // front view, k pixels for each skin pixel
-  const old = s.height === 32, a = slim ? 3 : 4, u = s.width / 64, P = (sx, sy, w, h, dx, dy, o = 0, flip) => { g.save(); if (flip) { g.translate(2 * x + (2 * dx + w) * k, 0); g.scale(-1, 1); } g.drawImage(s, sx * u, sy * u, w * u, h * u, x + (dx - o) * k, y + (dy - o) * k, (w + 2 * o) * k, (h + 2 * o) * k); g.restore(); };
+  const old = s.height === 32, a = slim ? 3 : 4, u = s.width / 64, P = (sx, sy, w, h, dx, dy, o = 0, flip) => { const R = Math.round, X = R(x + (dx - o) * k), Y = R(y + (dy - o) * k), W = R(x + (dx + w + o) * k) - X, H = R(y + (dy + h + o) * k) - Y; g.save(); if (flip) { g.translate(2 * x + (2 * dx + w) * k, 0); g.scale(-1, 1); } g.drawImage(s, sx * u, sy * u, w * u, h * u, X, Y, W, H); g.restore(); };
   g.imageSmoothingEnabled = false;
   P(4, 20, 4, 12, 4, 20); old ? P(4, 20, 4, 12, 8, 20, 0, 1) : P(20, 52, 4, 12, 8, 20); P(20, 20, 8, 12, 4, 8); P(44, 20, a, 12, 4 - a, 8); old ? P(44, 20, 4, 12, 12, 8, 0, 1) : P(36, 52, a, 12, 12, 8);
   if (!old) { P(4, 36, 4, 12, 4, 20, .25); P(4, 52, 4, 12, 8, 20, .25); P(20, 36, 8, 12, 4, 8, .25); P(44, 36, a, 12, 4 - a, 8, .25); P(52, 52, a, 12, 12, 8, .25); }
@@ -25,7 +25,8 @@ export async function drawCard(cv, p, ip) {
   g.fillStyle = '#fff'; fit(p.n, W - x - 56, 68, ['800', 'Unbounded']); g.fillText(p.n, x, 236);
   const name = rank[0].toUpperCase() + rank.slice(1); g.font = '700 32px ' + font; const w = g.measureText(name).width + 44; g.fillStyle = col; g.beginPath(); g.roundRect(x, 268, w, 56, 12); g.fill(); g.fillStyle = '#071326'; g.fillText(name, x + 22, 307);
   const n = v => Number(v).toLocaleString('en'), S = [['Playtime', p.play >= 60 ? n(Math.floor(p.play / 60)) + ' h' : p.play + ' min'], ['Level', n(p.level)], ['Player kills', n(p.kills)], ['Mob kills', n(p.mobs)], ['Deaths', n(p.deaths)], ['Boss wins', n(p.bosses || 0)]];
-  S.forEach(([l, v], i) => { const a = x + (i % 2) * 282, b = 366 + (i >> 1) * 176; g.fillStyle = '#0d2243d9'; g.strokeStyle = '#3d6ca366'; g.lineWidth = 2; g.beginPath(); g.roundRect(a, b, 264, 156, 18); g.fill(); g.stroke(); g.fillStyle = '#b7cbe6'; g.font = '500 28px ' + font; g.fillText(l, a + 24, b + 48); g.fillStyle = '#fff'; fit(v, 216, 44, ['700', 'Unbounded']); g.fillText(v, a + 24, b + 116); });
+  const has = p.money !== undefined, h = has ? 118 : 156; if (has) S.unshift(['Money', '$' + n(p.money)]);
+  S.forEach(([l, v], i) => { const wide = has && !i, j = has ? i + 1 : i, a = x + (wide ? 0 : j % 2) * 282, b = 366 + (j >> 1) * (h + (has ? 13 : 20)), bw = wide ? 546 : 264; g.fillStyle = '#0d2243d9'; g.strokeStyle = '#3d6ca366'; g.lineWidth = 2; g.beginPath(); g.roundRect(a, b, bw, h, 18); g.fill(); g.stroke(); g.fillStyle = '#b7cbe6'; g.font = '500 28px ' + font; g.fillText(l, a + 24, b + (has ? 40 : 48)); g.fillStyle = wide ? '#ffd27a' : '#fff'; fit(v, bw - 48, 44, ['700', 'Unbounded']); g.fillText(v, a + 24, b + (has ? 94 : 116)); });
   g.fillStyle = '#fff'; g.font = '700 36px Unbounded'; g.fillText('Blue Elorian SMP', 56, 986); g.fillStyle = '#b7cbe6'; g.font = '500 28px ' + font; g.fillText(ip ? 'Join: ' + ip : 'Java and Bedrock survival', 56, 1030);
   if (p.first) { g.textAlign = 'right'; g.fillText('Playing since ' + new Date(p.first).toLocaleDateString('en-GB', {month:'short', year:'numeric'}), W - 56, 1030); g.textAlign = 'left'; }
 }

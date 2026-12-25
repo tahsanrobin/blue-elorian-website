@@ -22,6 +22,7 @@ public final class Link extends JavaPlugin implements Listener {
     File dataFile; YamlConfiguration data;
     int votes, mobs, blocks, minutes, beat;          // counted since the last message that arrived
     final List<JsonObject> kills = new ArrayList<>();
+    final Set<String> shown = new HashSet<>();       // players whose stats were sent since they joined
     final Map<String, JsonObject> left = new LinkedHashMap<>(); // stats of players who just left
     List<String> bosses = new ArrayList<>();
     JsonObject waiting;                              // a message that has not arrived yet, sent again with the same id
@@ -65,7 +66,7 @@ public final class Link extends JavaPlugin implements Listener {
         JsonObject k = new JsonObject(); k.addProperty("boss", boss); k.addProperty("by", p.getName()); k.addProperty("at", System.currentTimeMillis()); kills.add(k);
     }
     @EventHandler public void onXp(PlayerExpChangeEvent e) { if (e.getAmount() > 0 && System.currentTimeMillis() < data.getLong("xp-until")) e.setAmount(e.getAmount() * 2); }
-    @EventHandler public void onQuit(PlayerQuitEvent e) { if (left.size() < 40 && !hidden(e.getPlayer())) left.put(e.getPlayer().getName(), stats(e.getPlayer())); }
+    @EventHandler public void onQuit(PlayerQuitEvent e) { shown.remove(e.getPlayer().getName()); if (left.size() < 40 && !hidden(e.getPlayer())) left.put(e.getPlayer().getName(), stats(e.getPlayer())); }
 
     static String plain(String s) { return s == null ? "" : s.replaceAll("(?i)[\u00a7&](x|#[0-9a-f]{6}|[0-9a-fk-or])", "").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
     static String bossName(String custom, String type, List<String> list) {
@@ -79,7 +80,7 @@ public final class Link extends JavaPlugin implements Listener {
         JsonObject o = new JsonObject(); o.addProperty("n", p.getName()); o.addProperty("rank", rank(p));
         o.addProperty("play", p.getStatistic(Statistic.PLAY_ONE_MINUTE) / 1200); // this statistic is in ticks
         o.addProperty("kills", p.getStatistic(Statistic.PLAYER_KILLS)); o.addProperty("deaths", p.getStatistic(Statistic.DEATHS)); o.addProperty("mobs", p.getStatistic(Statistic.MOB_KILLS));
-        o.addProperty("level", p.getLevel()); o.addProperty("first", p.getFirstPlayed());
+        o.addProperty("level", p.getLevel()); o.addProperty("first", p.getFirstPlayed()); Double m = money(p); if (m != null) o.addProperty("money", Math.floor(m));
         try {
             PlayerTextures t = p.getPlayerProfile().getTextures(); URL u = t.getSkin();
             if (u != null) { o.addProperty("skin", u.getPath().replaceAll(".*/", "")); o.addProperty("slim", t.getSkinModel() == PlayerTextures.SkinModel.SLIM); }
@@ -98,6 +99,16 @@ public final class Link extends JavaPlugin implements Listener {
         } catch (ReflectiveOperationException | LinkageError ignored) { /* rank stays empty */ }
         return "";
     }
+    /** The balance from the economy plugin through Vault, or null without one. */
+    Double money(Player p) {
+        try {
+            for (Class<?> c : getServer().getServicesManager().getKnownServices()) if (c.getName().equals("net.milkbowl.vault.economy.Economy")) {
+                Object eco = getServer().getServicesManager().load(c); if (eco == null) return null;
+                double v = ((Number) c.getMethod("getBalance", OfflinePlayer.class).invoke(eco, p)).doubleValue(); return Double.isFinite(v) ? v : null;
+            }
+        } catch (ReflectiveOperationException | LinkageError ignored) { /* the card has no money then */ }
+        return null;
+    }
     boolean hidden(Player p) { return p.hasMetadata("vanished"); } // set by the common vanish plugins
     void tick() {
         minutes += beat % 2 == 0 ? getServer().getOnlinePlayers().size() : 0; beat++;
@@ -109,7 +120,7 @@ public final class Link extends JavaPlugin implements Listener {
         World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
         JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
         o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
-        for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if (beat % 10 == 1 && players.size() < 40) players.add(stats(p)); } // stats every 5 minutes
+        for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if ((beat % 10 == 1 || !shown.contains(p.getName())) && players.size() < 40) { players.add(stats(p)); shown.add(p.getName()); } } // stats every 5 minutes
         for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
         for (JsonObject x : kills) k.add(x); kills.clear();
         c.addProperty("votes", votes); c.addProperty("mobs", mobs); c.addProperty("blocks", blocks); c.addProperty("minutes", minutes); votes = mobs = blocks = minutes = 0;
@@ -122,7 +133,7 @@ public final class Link extends JavaPlugin implements Listener {
             try {
                 HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.0");
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.1");
                 try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
                 code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
             } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
