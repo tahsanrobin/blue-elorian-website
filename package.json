@@ -1,0 +1,22 @@
+{
+  "name": "blue-elorian-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SETUP_KEY": {
+        "description": "Your own long secret key (20+ characters). You need it once, to create the owner account. Do not share it."
+      },
+      "DB": {
+        "description": "Stores orders, tickets, news and staff accounts."
+      }
+    }
+  }
+}

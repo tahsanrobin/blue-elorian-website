@@ -1,0 +1,53 @@
+// Items, prices (in taka) and texts. Change this file to change the shop.
+// cmd = console command staff run after payment. {player} becomes the player name.
+// Only the ranks have a command (for the LuckPerms plugin). Leave '' to give an item by hand.
+export const CATS = [['ranks','Ranks'],['bundles','Bundles'],['keys','Crate keys'],['coins','Coins'],['cosmetics','Cosmetics'],['skins','Armor and tool skins'],['boosters','Boosters']];
+export const ITEMS = [
+  {id:'frost',cat:'ranks',n:'Frost',p:150,img:'frost',d:['Frost chat tag','1 particle trail','Discord role'],cmd:'lp user {player} parent add frost'},
+  {id:'glacier',cat:'ranks',n:'Glacier',p:300,img:'glacier',d:['Everything in Frost','Coloured chat','2 pets'],cmd:'lp user {player} parent add glacier'},
+  {id:'lunar',cat:'ranks',n:'Lunar',p:500,img:'lunar',d:['Everything in Glacier','Custom join message','4 pets'],cmd:'lp user {player} parent add lunar'},
+  {id:'elorian',cat:'ranks',n:'Elorian',p:900,img:'elorian',d:['Everything in Lunar','Animated name tag','All pets and trails'],cmd:'lp user {player} parent add elorian'},
+  {id:'b-start',cat:'bundles',n:'Starter bundle',p:199,was:260,img:'starter',d:['Frost rank','1 moon crate key','500 moon coins'],cmd:'lp user {player} parent add frost'},
+  {id:'b-moon',cat:'bundles',n:'Lunar bundle',p:699,was:850,img:'bundlemoon',d:['Lunar rank','5 moon crate keys','1,200 moon coins'],cmd:'lp user {player} parent add lunar'},
+  {id:'b-elo',cat:'bundles',n:'Elorian bundle',p:1299,was:1650,img:'bundleelorian',d:['Elorian rank','10 moon crate keys','3,000 moon coins','Ice wings'],cmd:'lp user {player} parent add elorian'},
+  {id:'b-win',cat:'bundles',n:'Winter bundle',p:299,was:380,img:'winter',d:['Snow fox pet','Ice wings','Wizard hat']},
+  {id:'k1',cat:'keys',n:'1 moon key',p:60,img:'key',d:['Opens one moon crate','Cosmetic rewards only','Drop chances shown in game']},
+  {id:'k5',cat:'keys',n:'5 moon keys',p:250,was:300,img:'key10',d:['Opens five moon crates','Cosmetic rewards only','Drop chances shown in game']},
+  {id:'k10',cat:'keys',n:'10 moon keys',p:450,was:600,img:'chest',d:['Opens ten moon crates','Cosmetic rewards only','Drop chances shown in game']},
+  {id:'c1',cat:'coins',n:'500 moon coins',p:50,img:'coin1',d:['Spend on cosmetics in the in-game shop']},
+  {id:'c2',cat:'coins',n:'1,200 moon coins',p:100,was:120,img:'coin2',d:['Spend on cosmetics in the in-game shop']},
+  {id:'c3',cat:'coins',n:'3,000 moon coins',p:220,was:300,img:'coin3',d:['Spend on cosmetics in the in-game shop']},
+  {id:'hat',cat:'cosmetics',n:'Wizard hat',p:80,img:'hat',d:['Worn over your helmet','Looks only']},
+  {id:'wings',cat:'cosmetics',n:'Ice wings',p:180,img:'wings',d:['Back cosmetic','Looks only, no flight']},
+  {id:'fox',cat:'cosmetics',n:'Snow fox pet',p:120,img:'fox',d:['Follows you around','Does not fight or carry items']},
+  {id:'tag',cat:'cosmetics',n:'Custom name tag',p:100,img:'tag',d:['Your own short tag','Checked by staff first']},
+  {id:'s-armor',cat:'skins',n:'Moonsteel armor skin',p:200,img:'armor',d:['New look for armor you already own','No extra power']},
+  {id:'s-sword',cat:'skins',n:'Frostblade skin',p:120,img:'sword',d:['New look for a sword you already own','No extra damage']},
+  {id:'s-pick',cat:'skins',n:'Ice pick skin',p:120,img:'pick',d:['New look for a pickaxe you already own','No extra speed']},
+  {id:'boost',cat:'boosters',n:'Server booster, 1 hour',p:150,img:'booster',d:['Bonus XP for everyone online','Your name is shown in chat']}];
+// Earned by playing, never sold for real money.
+export const GEAR = [
+  {n:'Moonsteel armor',img:'armor',d:'Drops from bosses. Upgrade it in the in-game shop and it grows with you.'},
+  {n:'Frostblade',img:'sword',d:'A rare mob drop with its own power. Level it up with game money.'},
+  {n:'Ice pick',img:'pick',d:'Buy it in the in-game shop with money you earn by mining.'},
+  {n:'Mob spawners',img:'cage',d:'Buy them in the in-game shop with money from farming and trading.'}];
+export const PERKS = [['Chat tag',1],['Discord role',1],['Particle trails',['1','3','6','All']],['Pets',['0','2','4','All']],['Coloured chat',2],['Custom join message',3],['Monthly moon keys',['0','1','2','4']],['Animated name tag',4]];
+export const RULES = [['Be kind','No insults, hate speech or bullying, in chat or in voice.'],['No cheating','X-ray, kill aura, fly and auto-clickers mean a ban.'],['No griefing or stealing','Do not break or take what is not yours, claimed or not.'],['No duping or bug abuse','Report bugs in a ticket. Keeping quiet about one counts as abuse.'],['No advertising','Do not post other servers or shop links.'],['No lag machines','Keep farms reasonable. Staff may ask you to shrink one.'],['Keep trades honest','Scamming is punished the same way as stealing.'],['Listen to staff','Disagree with a decision? Open a ticket, not an argument in chat.']];
+export const STAFF = [['Owner','Xenoryx_yt','Runs the server and makes the final decisions.'],['Admin','Position open','Handles orders, reports and appeals.'],['Officer','Position open','Helps players and adds new ones. No panel access and no OP.'],['Builder','Position open','Builds spawn, arenas and event maps.']];
+// Shown in the staff area. These depend on your plugins, so check each one before you rely on it.
+export const COMMANDS = [['officer','/warn {player} {reason}','Give a warning'],['officer','/mute {player} 1h {reason}','Mute for one hour'],['officer','/kick {player} {reason}','Remove from the server'],['admin','/tempban {player} 3d {reason}','Ban for three days'],['admin','/ban {player} {reason}','Ban until an appeal'],['admin','/unban {player}','Lift a ban'],['owner','/lp user {player} parent add {rank}','Give a rank (LuckPerms)'],['owner','/lp user {player} parent remove {rank}','Take a rank away (LuckPerms)']];
+export const METHODS = [['bkash','bKash'],['nagad','Nagad'],['rocket','Rocket'],['discord','Discord ticket']];
+
+export function quote(cart, settings, coupon, now) {
+  let sub = 0; const lines = [];
+  for (const [id, q] of Object.entries(cart || {})) {
+    const i = ITEMS.find(x => x.id === id), n = Number(q);
+    if (!i || !Number.isInteger(n) || n < 1 || n > 20) return null;
+    sub += i.p * n; lines.push({id, n:i.n, q:n, p:i.p});
+  }
+  if (!lines.length) return null;
+  const sale = Number(settings.salePct) > 0 && Date.parse(settings.saleEnds) > now ? Number(settings.salePct) : 0;
+  const pct = Math.min(90, Math.max(sale, coupon ? coupon.pct : 0)); // the bigger discount counts, they do not add up
+  const off = Math.floor(sub * pct / 100);
+  return {lines, sub, pct, off, total: sub - off};
+}
