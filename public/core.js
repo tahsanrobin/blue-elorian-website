@@ -47,7 +47,7 @@ async function route({method, path, body = {}, token, dev, ip = ''}, {store, now
   const session = async (id, ver = 0) => { const t = rand(32); await store.put('session', await sha(t), {user:id, ver, exp:now + 12 * 3600e3}, now); return t; };
   const setPass = async (u, pass) => { need(/^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); u.salt = rand(16); u.hash = await sha(u.salt + pass); u.ver = (u.ver || 0) + 1; await store.put('staff', u.name.toLowerCase(), u, u.made || now); };
   const makeStaff = async (name, pass, role) => {
-    const n = text(name, 20); need(/^[A-Za-z0-9_]{3,20}$/.test(n), 'Staff names use 3 to 20 letters, numbers or underscores.');
+    const n = text(name, 20); need(n.length <= 20 && /^[A-Za-z0-9_.](?: ?[A-Za-z0-9_.]){2,19}$/.test(n), 'Write the gamertag with 3 to 20 letters, numbers, spaces or underscores. No email.');
     need(/^[0-9a-f]{64}$/.test(pass || ''), 'Choose a password with at least 12 characters.'); // the browser sends a slow hash, never the password
     const salt = rand(16), u = {name:n, role, salt, hash:await sha(salt + pass), made:now};
     need(await store.add('staff', n.toLowerCase(), u, now), 'That staff name is already used.'); return u;
