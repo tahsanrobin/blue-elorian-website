@@ -70,6 +70,7 @@ body[data-season=eid]{--ice:#ffe19a;--gold:#ffd27a}body[data-season=bijoy]{--ice
 #sky{padding:12px 16px;gap:8px;flex-wrap:wrap}#sky:not([hidden]){display:flex}#sky b{color:var(--ice)}
 .timer{font:700 clamp(22px,5vw,30px) Unbounded,sans-serif;font-variant-numeric:tabular-nums;color:var(--ice)}.timer.now{color:var(--gold)}.event a,.list a{color:var(--ice)}
 .goal .top{margin:0}.goal .top b{font:700 24px Unbounded,sans-serif;color:var(--ice)}.goal p{margin-top:8px}.meter{height:18px;border-radius:9px;background:#050f22;border:1px solid var(--line);overflow:hidden;margin-top:14px}.meter i{display:block;height:100%;background:linear-gradient(90deg,#2f6fae,var(--ice));transition:width .8s}
+.board a{color:inherit}
 #cardCv{width:100%;aspect-ratio:1;display:block;border-radius:16px;border:1px solid var(--line)}
 body[data-season=halloween]{--ice:#ffc08a;--gold:#ffa24d}body[data-season=halloween] #deco{display:block}
 @media(min-width:861px){#sky{grid-column:1/-1;border-left:0!important;border-top:1px solid var(--line)}}

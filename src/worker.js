@@ -15,6 +15,11 @@ const store = db => ({
   async del(k, id) { await db.prepare('DELETE FROM docs WHERE kind=? AND id=?').bind(k, id).run(); },
   async list(k, n) { return (await db.prepare('SELECT data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => JSON.parse(r.data)); },
   async listIds(k, n) { return (await db.prepare('SELECT id, data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => ({...JSON.parse(r.data), id:r.id})); },
+  async top(f, n) { return (await db.prepare("SELECT data FROM docs WHERE kind='player' ORDER BY COALESCE(json_extract(data, ?), 0) DESC LIMIT ?").bind('$.' + f, n).all()).results.map(r => JSON.parse(r.data)); },
+  async places(p) { // place of one player among all players
+    const r = await db.prepare("SELECT COUNT(*) n, SUM(COALESCE(json_extract(data,'$.money'),0)>?) money, SUM(json_extract(data,'$.play')>?) play, SUM(json_extract(data,'$.kills')>?) kills, SUM(json_extract(data,'$.mobs')>?) mobs FROM docs WHERE kind='player'").bind(p.money || 0, p.play, p.kills, p.mobs).first(), o = {of:r.n};
+    for (const k of ['money','play','kills','mobs']) if (p[k] > 0) o[k] = r[k] + 1; return o;
+  },
   async tally(k) { return Object.fromEntries((await db.prepare("SELECT json_extract(data,'$.entry') e, COUNT(*) n FROM docs WHERE kind=? GROUP BY e").bind(k).all()).results.map(r => [r.e, r.n])); },
   async hit(id, exp) { if (Math.random() < .02) await db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()).run(); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
 });

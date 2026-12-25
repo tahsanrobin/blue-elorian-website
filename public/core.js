@@ -53,12 +53,14 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     need(await store.add('staff', n.toLowerCase(), u, now), 'That staff name is already used.'); return u;
   };
 
+  const boards = async () => { const a = await store.get('boards', 'auto'), m = (await store.get('boards', 'main')) || {}; if (!a) return m; const o = {...m, at:a.at, auto:true}; for (const [k] of BOARDS) if (a[k]?.length) o[k] = a[k]; return o; };
+
   // ---------- public ----------
   if (at === 'GET config') {
     const pub = {}; for (const k of SETTINGS) pub[k] = S[k] || '';
     const recent = (await store.list('order', 60)).filter(o => o.show && (o.status === 'approved' || o.status === 'delivered')).slice(0, 5).map(o => ({name:o.gift || o.ign, item:o.lines[0].n}));
     const s = await shop();
-    return {body:{settings:pub, items:s.items.filter(i => !i.off).map(({cmd, ...i}) => i), perks:s.perks, rules:await store.get('page', 'rules'), faq:await store.get('page', 'faq'), team:await store.get('page', 'team'), recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:(await store.get('boards', 'main')) || {}, now}};
+    return {body:{settings:pub, items:s.items.filter(i => !i.off).map(({cmd, ...i}) => i), perks:s.perks, rules:await store.get('page', 'rules'), faq:await store.get('page', 'faq'), team:await store.get('page', 'team'), recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:await boards(), now}};
   }
   if (at === 'GET status') return {body:S.javaIp && status ? await status(S.javaIp) : {known:false}};
   if (at === 'GET discord') return {body:S.discordId && discord ? await discord(S.discordId) : {known:false}};
@@ -97,7 +99,12 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     need(id, 'No id.');
     if (last?.id !== id) { // the same message can arrive twice when an answer got lost
       const c = body.counts || {}; g = await store.get('world', 'goal'); if (g && g.type !== 'hand') g = await addGoal(int(c[g.type], 1e6));
-      for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) await store.put('player', p.n.toLowerCase(), {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...(typeof p.money === 'number' ? {money:int(p.money, 1e15)} : {}), first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, at:now}, now);
+      for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) {
+        const pid = p.n.toLowerCase(), was = await store.get('player', pid) || {}, cash = typeof p.money === 'number' ? {money:int(p.money, 1e15)} : 'money' in was ? {money:was.money} : {};
+        if (p.off) { const seen = int(p.seen, now) || 1; await store.put('player', pid, was.at > seen ? {...was, ...cash} : {rank:'', level:0, skin:'', slim:false, ...was, n:p.n, play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), first:int(p.first, now), ...cash, at:seen}, was.at > seen ? was.at : seen); continue; }
+        await store.put('player', pid, {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...cash, first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, at:now}, now);
+      }
+      if (arr(body.players).length) { const top = async (f, by = 1) => (await store.top(f, 10)).map(p => ({n:p.n, v:Math.floor((p[f] || 0) / by)})).filter(x => x.v > 0); await store.put('boards', 'auto', {money:await top('money'), kills:await top('kills'), playtime:await top('play', 60), at:now}, now); }
       for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; await store.put('kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t); }
       await store.put('world', 'live', {id, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now);
     } else g = await store.get('world', 'goal');
@@ -110,7 +117,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   }
   if (at === 'GET players') return {body:(await store.list('player', 24)).map(p => p.n)};
   const who = at.match(/^GET player\/(\.?[A-Za-z0-9_]{2,20})$/);
-  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, ...o} = p; return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length}}; }
+  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, ...o} = p; return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, top:await store.places(p)}}; }
 
   // ---------- poll and build contest ----------
   const poll = async () => { const p = await store.get('community', 'poll'); return p && {...p, open:p.open && p.ends > now}; };
