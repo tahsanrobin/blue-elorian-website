@@ -1,8 +1,9 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // 
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
+import {step, progress} from '../public/quests.js';
 const LEVEL = {officer:1, admin:2, owner:3};
-export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
+export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','questDaily','questWeekly','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];
 const PRIVATE = ['orderHook','newsHook','mailFrom','mailKey']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
@@ -110,30 +111,42 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   if (at === 'POST server/push') {
     const l = await store.get('world', 'link'), key = /^Bearer (be_[0-9a-f]{48})$/.exec(auth)?.[1];
     if (!(l && key && await sha(key) === l.hash)) { await limit('push', 60, 10); throw new Err(401, 'Wrong key.'); }
-    const int = (v, max) => { const n = Math.floor(Number(v)); return n > 0 ? Math.min(n, max) : 0; }, NAME = {test:v => typeof v === 'string' && /^\.?[A-Za-z0-9_]{2,20}$/.test(v)}, arr = v => Array.isArray(v) ? v : [];
-    const id = text(body.id, 40), last = await store.get('world', 'live'), bosses = await bossList(); let g;
+    const int = (v, max) => { const n = Math.floor(Number(v)); return n > 0 ? Math.min(n, max) : 0; }, more = p => Object.fromEntries(['fish','bred','walk','trades','enchants'].filter(f => typeof p[f] === 'number').map(f => [f, int(p[f], 1e9)])), NAME = {test:v => typeof v === 'string' && /^\.?[A-Za-z0-9_]{2,20}$/.test(v)}, arr = v => Array.isArray(v) ? v : [];
+    const id = text(body.id, 40), last = await store.get('world', 'live'), bosses = await bossList(), ver = int(body.v, 99); let g;
     need(id, 'No id.');
     if (last?.id !== id) { // the same message can arrive twice when an answer got lost
       const c = body.counts || {}; g = await store.get('world', 'goal'); if (g && g.type !== 'hand') g = await addGoal(int(c[g.type], 1e6));
       for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) {
         const pid = p.n.toLowerCase(), was = await store.get('player', pid) || {}, cash = typeof p.money === 'number' ? {money:int(p.money, 1e15)} : 'money' in was ? {money:was.money} : {};
-        if (p.off) { const seen = int(p.seen, now) || 1; await store.put('player', pid, was.at > seen ? {...was, ...cash} : {rank:'', level:0, skin:'', slim:false, ...was, n:p.n, play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), first:int(p.first, now), ...cash, at:seen}, was.at > seen ? was.at : seen); continue; }
-        await store.put('player', pid, {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...cash, first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, at:now}, now);
+        if (p.off) { const seen = int(p.seen, now) || 1; await store.put('player', pid, was.at > seen ? {...was, ...cash} : {rank:'', level:0, skin:'', slim:false, ...was, n:p.n, play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), first:int(p.first, now), ...cash, ...more(p), at:seen}, was.at > seen ? was.at : seen); continue; }
+        const fresh = {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...cash, first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, ...more(p), at:now}, {q, done} = step(was, fresh, now, ver); await store.put('player', pid, {...fresh, q}, now);
+        for (const m of done) { // finished missions: history, and money that the plugin pays out
+          const money = Number(S[m.kind === 'daily' ? 'questDaily' : 'questWeekly']) || 0; if (!(await store.add('quest:' + pid, m.key, {title:m.title, kind:m.kind, money, paid:false, at:now}, now))) continue;
+          if (money) await store.put('pay', `${pid}:${m.key}`, {id:`${pid}:${m.key}`, n:p.n, title:m.title, money}, now);
+        }
       }
+      for (const k of arr(body.paid).slice(0, 60)) { const x = text(k, 80), y = await store.get('pay', x); if (y) { await store.del('pay', x); const c = x.indexOf(':'), h = await store.get('quest:' + x.slice(0, c), x.slice(c + 1)); if (h) await store.put('quest:' + x.slice(0, c), x.slice(c + 1), {...h, paid:true}, h.at); } }
       if (arr(body.players).length) { const top = async (f, by = 1) => (await store.top(f, 10)).map(p => ({n:p.n, v:Math.floor((p[f] || 0) / by)})).filter(x => x.v > 0); await store.put('boards', 'auto', {money:await top('money'), kills:await top('kills'), playtime:await top('play', 60), at:now}, now); }
       for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; await store.put('kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t); }
-      await store.put('world', 'live', {id, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now);
+      await store.put('world', 'live', {id, v:ver, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now);
     } else g = await store.get('world', 'goal');
-    return {body:{bosses:bosses.map(b => b.name), reached:g?.doneAt && now - g.doneAt < 864e5 ? {id:g.id, title:g.title, xp:g.xp} : null}};
+    return {body:{pay:ver >= 3 ? await store.list('pay', 30) : [], bosses:bosses.map(b => b.name), reached:g?.doneAt && now - g.doneAt < 864e5 ? {id:g.id, title:g.title, xp:g.xp} : null}};
   }
   if (at === 'GET live') {
     const [w, bosses, kills, g] = await Promise.all([store.get('world', 'live'), bossList(), store.list('kill', 200), store.get('world', 'goal')]), on = w && now - w.at < 180000, top = {};
     for (const k of kills) top[k.by] = (top[k.by] || 0) + 1;
-    return {body:{now, world:on ? {time:w.time, at:w.at, storm:w.storm, thunder:w.thunder} : null, bosses, kills:kills.slice(0, 20), slayers:Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5), goal:goalPub(g)}};
+    return {body:{now, world:on ? {time:w.time, at:w.at, storm:w.storm, thunder:w.thunder} : null, v:w?.v || 0, bosses, kills:kills.slice(0, 20), slayers:Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5), goal:goalPub(g)}};
   }
   if (at === 'GET players') return {body:(await store.list('player', 24)).map(p => p.n)};
   const who = at.match(/^GET player\/(\.?[A-Za-z0-9_]{2,20})$/);
-  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, at:_seen, ...o} = p; /* when somebody was last online stays private */ return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, top:await store.places(p)}}; }
+  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, at:_seen, q:_q, ...o} = p; /* when somebody was last online stays private */ return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, top:await store.places(p)}}; }
+
+  const miss = at.match(/^GET quests\/(\.?[A-Za-z0-9_]{2,20})$/);
+  if (miss) {
+    const pid = miss[1].toLowerCase(), p = await store.get('player', pid); need(p, 'No missions for this name yet. Join the server once, then look again after a few minutes.', 404);
+    const w = await store.get('world', 'live'), kills = await store.list('kill', 200); return {body:{n:p.n, ...progress(p, now, w?.v || 0), stats:{play:p.play, mobs:p.mobs, kills:p.kills, money:p.money || 0, bosses:kills.filter(k => k.by === p.n).length}, history:await store.list('quest:' + pid, 30)}};
+  }
+  const seek = at.match(/^GET find\/([a-z0-9_]{2,16})$/); if (seek) { await limit('find', 150, 10); return {body:(await store.find('player', seek[1], 6)).map(p => p.n)}; }
 
   // ---------- poll and build contest ----------
   const poll = async () => { const p = await store.get('community', 'poll'); return p && {...p, open:p.open && p.ends > now}; };
@@ -164,13 +177,18 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   if ((m = at.match(/^GET orders\/(BE-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const o = await store.get('order', m[1]); need(o, 'No order with that number.', 404); return {body:pubOrder(o)}; }
   if (at === 'POST tickets') {
     await limit('ticket', 5, 60); need(body.topic !== 'Staff application' || S.apply !== 'closed', 'We are not taking applications right now.');
-    const t = {id:code('T'), name:text(body.name, 20), contact:text(body.contact, 80), topic:text(body.topic, 40), msg:text(body.msg, 1500), status:'open', reply:'', at:now};
+    const t = {id:code('T'), name:text(body.name, 20), contact:text(body.contact, 80), topic:text(body.topic, 40), msg:text(body.msg, 1500), status:'open', reply:'', at:now}; t.chat = [{staff:false, text:t.msg, at:now}]; if (t.topic === 'Staff application') t.stage = 'received';
     need(t.name.length >= 3 && t.contact.length >= 3 && t.msg.length >= 10, 'Fill in your name, a contact and at least one full sentence.');
     await store.put('ticket', t.id, t, now);
     if (S.orderHook && notify) await notify(S.orderHook, `New ticket ${t.id}: ${t.topic}. Open the staff area to answer it.`);
     return {body:{id:t.id, status:t.status}};
   }
-  if ((m = at.match(/^GET tickets\/(T-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const t = await store.get('ticket', m[1]); need(t, 'No ticket with that number.', 404); return {body:{id:t.id, topic:t.topic, status:t.status, reply:t.reply}}; }
+  if ((m = at.match(/^GET tickets\/(T-[A-Z0-9]{10})$/))) { await limit('track', 60, 10); const t = await store.get('ticket', m[1]); need(t, 'No ticket with that number.', 404); return {body:pubTicket(t)}; }
+  if (at === 'POST tickets/reply') { // the ticket number is the key to the talk
+    await limit('treply', 15, 60); const t = await store.get('ticket', text(body.id, 12).toUpperCase()), msg = text(body.msg, 1500); need(t, 'No ticket with that number.', 404); need(t.status !== 'closed', 'This ticket is closed. Please send a new one.'); need(msg.length >= 2, 'Write a message first.');
+    const c = talk(t); need(c.length < 60, 'This ticket is full. Please send a new one.'); t.chat = [...c, {staff:false, text:msg, at:now}]; t.status = 'open'; await store.put('ticket', t.id, t, t.at);
+    if (S.orderHook && notify) await notify(S.orderHook, `New answer in ticket ${t.id}: ${t.topic}. Open the staff area to read it.`); return {body:pubTicket(t)};
+  }
 
   // ---------- staff sign-in ----------
   if (at === 'GET staff/state') return {body:{setup:(await store.list('staff', 1)).length === 0, mail:mailOn}};
@@ -253,12 +271,12 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     const u = await me(2);
     if (body.stop) { const p = await store.get('community', 'poll'); need(p, 'There is no poll.'); await store.put('community', 'poll', {...p, open:false}, now); await log(u, 'Ended the poll'); return {body:{ok:true}}; }
     const q = text(body.q, 140), options = text2(body.options).map(x => text(x, 60)).slice(0, 6), days = Number(body.days); need(q && options.length >= 2 && new Set(options).size === options.length, 'Add a question and 2 to 6 different answers.'); need(Number.isInteger(days) && days >= 1 && days <= 60, 'Choose 1 to 60 days.');
-    await store.put('community', 'poll', {id:'p' + now, q, options, open:true, ends:now + days * 864e5}, now); await log(u, `Started a poll: ${q}`); return {body:{ok:true}};
+    await store.put('community', 'poll', {id:'p' + now, q, options, open:true, ends:now + days * 864e5}, now); await log(u, `Started a poll: ${q}`); if (S.newsHook && notify) await notify(S.newsHook, `**New poll: ${q}**\n${options.map(x => '- ' + x).join('\n')}\nVote on the website, page Community.`); return {body:{ok:true}};
   }
   if (at === 'POST staff/contest') {
     const u = await me(2), old = await contest(), title = text(body.title, 80), about = text(body.text, 600), closes = Number(body.closes), ends = Number(body.ends);
     need(title && about && closes > now - 864e5 && ends > now && ends >= closes && ends < now + 200 * 864e5, 'Add a title, a text, and an end of voting that is after the last day to send builds.');
-    const c = {id:body.keep && old ? old.id : 'c' + now, title, text:about, closes, ends}; await store.put('community', 'contest', c, now); await log(u, `Saved the contest: ${title}`); return {body:c};
+    const c = {id:body.keep && old ? old.id : 'c' + now, title, text:about, closes, ends}; await store.put('community', 'contest', c, now); await log(u, `Saved the contest: ${title}`); if (!(body.keep && old) && S.newsHook && notify) await notify(S.newsHook, `**New build contest: ${title}**\n${about}\nSend your build on the website, page Community.`); return {body:c};
   }
   if (at === 'POST staff/entry') {
     const u = await me(2), c = await contest(), e = c && await store.get('entry:' + c.id, text(body.id, 40)); need(e, 'Build not found.', 404);
@@ -293,17 +311,19 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   }
 
   // ---------- staff work ----------
-  if (at === 'GET staff/tickets') { const u = await me(1); return {body:(await store.list('ticket', 100)).filter(t => LEVEL[u.role] > 1 || t.topic !== 'Staff application')}; }
+  if (at === 'GET staff/tickets') { const u = await me(1); return {body:(await store.list('ticket', 100)).filter(t => LEVEL[u.role] > 1 || t.topic !== 'Staff application').map(t => ({...t, chat:talk(t)}))}; }
   if (at === 'POST staff/ticket') {
     const u = await me(1), t = await store.get('ticket', text(body.id, 20)); need(t && (LEVEL[u.role] > 1 || t.topic !== 'Staff application'), 'Ticket not found.', 404);
-    t.reply = text(body.reply, 1500); t.status = body.close ? 'closed' : 'answered'; t.by = u.name; await store.put('ticket', t.id, t, t.at); await log(u, `Answered ticket ${t.id}`); return {body:t};
+    const say = text(body.reply, 1500), stage = body.stage; need(say || body.close || stage, 'Write an answer first.');
+    if (stage) { need(LEVEL[u.role] > 1 && t.topic === 'Staff application' && STAGES.includes(stage), 'Choose a step from the list.'); t.stage = stage; }
+    t.chat = talk(t); if (say) { t.reply = say; t.chat.push({staff:true, by:u.name, text:say, at:now}); } t.upd = now; if (body.close || say) t.status = body.close ? 'closed' : 'answered'; t.by = u.name; await store.put('ticket', t.id, t, t.at); await log(u, `Answered ticket ${t.id}`); return {body:t};
   }
   if (at === 'GET staff/orders') { await me(2); return {body:(await store.list('order', 200)).map(o => ({...o, commands:commands(o)}))}; }
   if (at === 'POST staff/order') {
     const u = await me(2), o = await store.get('order', text(body.id, 20)); need(o, 'Order not found.', 404);
     const next = {waiting:['approved','rejected'], approved:['delivered'], delivered:[], rejected:['waiting']}[o.status];
     need(next.includes(body.status), 'This order was already changed. Reload the list.', 409);
-    o.status = body.status; o.by = u.name; if (body.status === 'rejected') o.note = text(body.note, 200);
+    o.status = body.status; o.by = u.name; o.upd = now; if (body.status === 'rejected') o.note = text(body.note, 200);
     await store.put('order', o.id, o, o.at); await log(u, `Order ${o.id}: ${o.status}`); return {body:{...o, commands:commands(o)}};
   }
   if (at === 'POST staff/news') { const u = await me(2), n = {id:`${now}`, title:text(body.title, 80), text:text(body.text, 600), at:now}; need(n.title && n.text, 'Add a title and a text.'); await store.put('news', n.id, n, now); await log(u, `Posted news: ${n.title}`); if (S.newsHook && notify) await notify(S.newsHook, `**${n.title}**\n${n.text}`); return {body:n}; }
@@ -311,7 +331,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   if (at === 'POST staff/event') {
     const u = await me(2), e = {id:`${now}`, title:text(body.title, 80), text:text(body.text, 600), start:Number(body.start), at:now};
     need(e.title && e.text && Number.isFinite(e.start) && e.start > now - 864e5 && e.start < now + 400 * 864e5, 'Add a title, a text and a start time in the coming year.');
-    await store.put('event', e.id, e, now); await log(u, `Added event: ${e.title}`); return {body:e};
+    await store.put('event', e.id, e, now); await log(u, `Added event: ${e.title}`); if (S.newsHook && notify) await notify(S.newsHook, `**New event: ${e.title}**\n${e.text}\nStarts <t:${Math.floor(e.start / 1000)}:F>`); return {body:e};
   }
   if (at === 'POST staff/event/delete') { const u = await me(2); await store.del('event', text(body.id, 20)); await log(u, 'Deleted an event'); return {body:{ok:true}}; }
   if (at === 'POST staff/photo') {
@@ -352,6 +372,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
       if ((k === 'javaIp' || k === 'bedrockIp') && v) need(/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v), 'The server address can only have letters, numbers, dots and a port.');
       if (['bkash','nagad','rocket'].includes(k) && v) need(/^01\d{9,10}$/.test(v), 'Payment numbers start with 01 and have 11 digits (Rocket can have 12).');
       if (k === 'season' && v) need(SEASONS.includes(v), 'Choose a season from the list.');
+      if (k.startsWith('quest') && v) need(/^\d{1,5}$/.test(v) && Number(v) <= 10000, 'A mission reward must be from 0 to 10000.');
       if (k.startsWith('off_') && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'A season offer must be from 0 to 90.');
       if (k === 'apply' && v) need(v === 'open' || v === 'closed', 'Choose open or closed.');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
@@ -362,5 +383,8 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   if (at === 'GET staff/log') { await me(3); return {body:await store.list('log', 100)}; }
   throw new Err(404, 'Not found.');
 }
-const pubOrder = o => ({id:o.id, ign:o.ign, gift:o.gift, lines:o.lines, total:o.total, off:o.off, method:o.method, status:o.status, note:o.note || '', at:o.at});
+const pubOrder = o => ({id:o.id, ign:o.ign, gift:o.gift, lines:o.lines, total:o.total, off:o.off, method:o.method, status:o.status, note:o.note || '', at:o.at, upd:o.upd || 0});
+const STAGES = ['received','review','interview','accepted','rejected'];
+const talk = t => t.chat || [{staff:false, text:t.msg, at:t.at}, ...(t.reply ? [{staff:true, text:t.reply, at:t.at}] : [])];
+const pubTicket = t => ({id:t.id, topic:t.topic, status:t.status, reply:t.reply, stage:t.stage || (t.topic === 'Staff application' ? 'received' : ''), at:t.at, upd:t.upd || 0, chat:talk(t).map(({staff, text, at}) => ({staff, text, at}))}); // which staff member answered stays private
 const commands = o => o.cmds || o.lines.flatMap(l => { const i = ITEMS.find(x => x.id === l.id); return i && i.cmd ? [i.cmd.replaceAll('{player}', o.gift || o.ign)] : []; });

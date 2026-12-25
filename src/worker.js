@@ -1,6 +1,6 @@
 // The server part: runs on Cloudflare Workers and keeps the data in a D1 database.
 import {handle, MailError} from './core.js';
-import {STAFF} from '../public/catalog.js';
+import {STAFF, FAQ} from '../public/catalog.js';
 import {PAGES, href} from '../public/pages.js';
 let ready;
 const setup = db => ready ||= db.batch([
@@ -15,6 +15,9 @@ const store = db => ({
   async del(k, id) { await db.prepare('DELETE FROM docs WHERE kind=? AND id=?').bind(k, id).run(); },
   async list(k, n) { return (await db.prepare('SELECT data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => JSON.parse(r.data)); },
   async listIds(k, n) { return (await db.prepare('SELECT id, data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => ({...JSON.parse(r.data), id:r.id})); },
+  async find(k, q, n) { // names that start with q; Bedrock names have a dot in front
+    const end = q.slice(0, -1) + String.fromCharCode(q.charCodeAt(q.length - 1) + 1); return (await db.prepare('SELECT data FROM docs WHERE kind=?1 AND ((id>=?2 AND id<?3) OR (id>=?4 AND id<?5)) LIMIT ?6').bind(k, q, end, '.' + q, '.' + end, n).all()).results.map(r => JSON.parse(r.data));
+  },
   async top(f, n) { return (await db.prepare("SELECT data FROM docs WHERE kind='player' ORDER BY COALESCE(json_extract(data, ?), 0) DESC LIMIT ?").bind('$.' + f, n).all()).results.map(r => JSON.parse(r.data)); },
   async places(p) { // place of one player among all players
     const r = await db.prepare("SELECT COUNT(*) n, SUM(COALESCE(json_extract(data,'$.money'),0)>?) money, SUM(json_extract(data,'$.play')>?) play, SUM(json_extract(data,'$.kills')>?) kills, SUM(json_extract(data,'$.mobs')>?) mobs FROM docs WHERE kind='player'").bind(p.money || 0, p.play, p.kills, p.mobs).first(), o = {of:r.n};
@@ -33,7 +36,7 @@ async function status(ip) { // live player count, from the public mcstatus.io se
 async function discord(id) { // public widget of the Discord server
   try {
     const r = await fetch(`https://discord.com/api/guilds/${id}/widget.json`, {cf:{cacheTtl:120, cacheEverything:true}, signal:AbortSignal.timeout(5000)});
-    if (!r.ok) return {known:false}; const j = await r.json(); return {known:true, name:String(j.name || ''), online:Number(j.presence_count) || 0};
+    if (!r.ok) return {known:false}; const j = await r.json(); return {known:true, name:String(j.name || ''), online:Number(j.presence_count) || 0, voice:Array.isArray(j.members) ? j.members.filter(m => m.channel_id).length : 0};
   } catch { return {known:false}; }
 }
 async function notify(url, content) { // a failed message must never stop an order
@@ -67,9 +70,10 @@ async function skinFile(db, name) { // the skin file of a player, drawn on the p
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 async function page(env, url, p) { // same page file, with the right title and description for each address
   const r = await env.ASSETS.fetch(new Request(url.origin + '/')), who = p === 'player' ? (url.searchParams.get('p') || '').match(/^\.?[A-Za-z0-9_]{2,20}$/)?.[0] : '', [title, desc] = who ? [`${who} | Blue Elorian SMP`, `Player card of ${who}: rank, playtime, kills and more on Blue Elorian SMP.`] : PAGES[p], link = url.origin + href(p) + (who ? '?p=' + who : '');
+  const faq = p === 'faq' ? await setup(env.DB).then(() => store(env.DB).get('page', 'faq')).catch(() => null) || FAQ : null, ld = p === 'home' ? {'@context':'https://schema.org', '@graph':[{'@type':'WebSite', name:'Blue Elorian SMP', url:link}, {'@type':'Organization', name:'Blue Elorian SMP', url:link, logo:url.origin + '/icon-512.png'}]} : faq ? {'@context':'https://schema.org', '@type':'FAQPage', mainEntity:faq.map(f => ({'@type':'Question', name:f[0], acceptedAnswer:{'@type':'Answer', text:f[1]}}))} : null; // search engines read this
   const set = v => ({element(e) { e.setAttribute('content', v); }});
   const out = new HTMLRewriter().on('title', {element(e) { e.setInnerContent(title); }}).on('meta[name=description]', set(desc)).on('meta[property="og:title"]', set(title)).on('meta[property="og:description"]', set(desc)).on('meta[property="og:url"]', set(link)).on('meta[property="og:image"]', set(url.origin + '/bg/night.jpg')).on('link[rel=canonical]', {element(e) { e.setAttribute('href', link); }})
-    .on('head', {element(e) { if (p === 'home') e.append(`<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org', '@type':'WebSite', name:'Blue Elorian SMP', url:link})}</script>`, {html:true}); }}).transform(r);
+    .on('head', {element(e) { if (ld) e.append(`<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`, {html:true}); if (who) e.append('<meta name="robots" content="noindex">', {html:true}); }}).transform(r);
   const h = new Headers(out.headers); h.set('content-security-policy', CSP); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'strict-origin-when-cross-origin'); h.set('strict-transport-security', 'max-age=31536000'); h.set('permissions-policy', 'camera=(), microphone=(), geolocation=()'); h.set('cache-control', 'no-cache'); h.delete('etag');
   return new Response(out.body, {status:r.status, headers:h});
 }
@@ -85,7 +89,10 @@ export default {
     if (url.pathname === '/staff.js') return new Response('Not found', {status:404});
     const p = url.pathname === '/' ? 'home' : url.pathname.slice(1);
     if (Object.hasOwn(PAGES, p) && (request.method === 'GET' || request.method === 'HEAD')) return page(env, url, p);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/')) {
+      const r = await env.ASSETS.fetch(request); if (r.status !== 404 || !(request.headers.get('accept') || '').includes('text/html')) return r;
+      const f = await env.ASSETS.fetch(new Request(url.origin + '/404')), h = new Headers(f.headers); h.set('content-security-policy', CSP); h.set('x-content-type-options', 'nosniff'); h.set('x-robots-tag', 'noindex'); h.set('cache-control', 'no-store'); return new Response(f.body, {status:404, headers:h});
+    }
     try {
       let body = {};
       if (request.method === 'POST') {

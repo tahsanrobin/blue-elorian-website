@@ -13,6 +13,7 @@ export const PAGES = {
   gallery:['Gallery | Blue Elorian SMP','Screenshots and builds from the server.'],
   community:['Community | Blue Elorian SMP','Vote in the poll, enter the build contest and pick your favourite builds.'],
   bosses:['Bosses and Hall of Fame | Blue Elorian SMP','When the next boss comes, and which players beat the last ones.'],
+  quests:['Missions and badges | Blue Elorian SMP','Daily missions, weekly challenges and badges that you earn by playing on Blue Elorian SMP.'],
   player:['Player cards | Blue Elorian SMP','Make a card with your skin, rank, playtime and kills, and share it with friends.'],
   apply:['Join the staff | Blue Elorian SMP','Apply for the staff team of Blue Elorian SMP.'],
   rules:['Server rules | Blue Elorian SMP','Short and fair rules for everyone on the server.'],

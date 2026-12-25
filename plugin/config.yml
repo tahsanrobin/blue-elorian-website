@@ -17,3 +17,7 @@ boss-min-health: 100
 # goal-commands:
 #   - 'crate key giveall moon 1'
 goal-commands: []
+
+# The website can ask for money rewards for finished missions.
+# This is the highest amount for one mission. 0 turns rewards off.
+mission-max-money: 10000

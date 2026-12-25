@@ -22,6 +22,7 @@ public final class Link extends JavaPlugin implements Listener {
     File dataFile; YamlConfiguration data;
     int votes, mobs, blocks, minutes, beat;          // counted since the last message that arrived
     final List<JsonObject> kills = new ArrayList<>();
+    final Set<String> paid = new LinkedHashSet<>();  // mission rewards that were paid, told to the website
     final Set<String> shown = new HashSet<>();       // players whose stats were sent since they joined
     final Map<String, JsonObject> left = new LinkedHashMap<>(); // stats of players who just left
     List<String> bosses = new ArrayList<>();
@@ -81,7 +82,7 @@ public final class Link extends JavaPlugin implements Listener {
         JsonObject o = new JsonObject(); o.addProperty("n", p.getName()); o.addProperty("rank", rank(p));
         o.addProperty("play", p.getStatistic(Statistic.PLAY_ONE_MINUTE) / 1200); // this statistic is in ticks
         o.addProperty("kills", p.getStatistic(Statistic.PLAYER_KILLS)); o.addProperty("deaths", p.getStatistic(Statistic.DEATHS)); o.addProperty("mobs", p.getStatistic(Statistic.MOB_KILLS));
-        o.addProperty("level", p.getLevel()); o.addProperty("first", p.getFirstPlayed()); Double m = money(p); if (m != null) o.addProperty("money", Math.floor(m));
+        more(o, p); o.addProperty("level", p.getLevel()); o.addProperty("first", p.getFirstPlayed()); Double m = money(p); if (m != null) o.addProperty("money", Math.floor(m));
         try {
             PlayerTextures t = p.getPlayerProfile().getTextures(); URL u = t.getSkin();
             if (u != null) { o.addProperty("skin", u.getPath().replaceAll(".*/", "")); o.addProperty("slim", t.getSkinModel() == PlayerTextures.SkinModel.SLIM); }
@@ -110,10 +111,36 @@ public final class Link extends JavaPlugin implements Listener {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { /* the card has no money then */ }
         return null;
     }
+    /** Numbers for the missions on the website. */
+    static void more(JsonObject o, OfflinePlayer p) {
+        o.addProperty("fish", p.getStatistic(Statistic.FISH_CAUGHT)); o.addProperty("bred", p.getStatistic(Statistic.ANIMALS_BRED)); o.addProperty("trades", p.getStatistic(Statistic.TRADED_WITH_VILLAGER)); o.addProperty("enchants", p.getStatistic(Statistic.ITEM_ENCHANTED));
+        o.addProperty("walk", ((long) p.getStatistic(Statistic.WALK_ONE_CM) + p.getStatistic(Statistic.SPRINT_ONE_CM)) / 100);
+    }
+    /** Pays the money for finished missions. Each mission has its own id, so nobody is paid twice. */
+    void pay(JsonArray list) {
+        List<String> done = new ArrayList<>(data.getStringList("paid")); boolean changed = false;
+        for (JsonElement e : list) {
+            JsonObject x = e.getAsJsonObject(); String id = x.get("id").getAsString(); if (done.contains(id)) { paid.add(id); continue; }
+            int sum = Math.min(x.get("money").getAsInt(), getConfig().getInt("mission-max-money", 10000)); if (sum <= 0) { paid.add(id); continue; }
+            String name = x.get("n").getAsString(); Player on = getServer().getPlayerExact(name); OfflinePlayer p = on != null ? on : getServer().getOfflinePlayerIfCached(name); if (p == null) continue; // tried again later
+            if (!deposit(p, sum)) continue;
+            done.add(id); paid.add(id); changed = true; if (on != null) on.sendMessage(ChatColor.AQUA + "Mission done: " + ChatColor.WHITE + x.get("title").getAsString().replace('\u00a7', ' ') + ChatColor.GOLD + " +$" + sum);
+        }
+        if (changed) { data.set("paid", done.size() > 500 ? new ArrayList<>(done.subList(done.size() - 500, done.size())) : done); save(); }
+    }
+    boolean deposit(OfflinePlayer p, double sum) {
+        try {
+            for (Class<?> c : getServer().getServicesManager().getKnownServices()) if (c.getName().equals("net.milkbowl.vault.economy.Economy")) {
+                Object eco = getServer().getServicesManager().load(c); if (eco == null) return false; Object r = c.getMethod("depositPlayer", OfflinePlayer.class, double.class).invoke(eco, p, sum);
+                return Boolean.TRUE.equals(r.getClass().getMethod("transactionSuccess").invoke(r));
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { getLogger().warning("A mission reward could not be paid: " + e); }
+        return false;
+    }
     /** Numbers of a player who is not online now, so the top lists are complete. */
     JsonObject pastStats(OfflinePlayer p) {
         JsonObject o = new JsonObject(); o.addProperty("n", p.getName()); o.addProperty("off", true); o.addProperty("seen", p.getLastPlayed()); o.addProperty("first", p.getFirstPlayed());
-        o.addProperty("play", p.getStatistic(Statistic.PLAY_ONE_MINUTE) / 1200); o.addProperty("kills", p.getStatistic(Statistic.PLAYER_KILLS)); o.addProperty("deaths", p.getStatistic(Statistic.DEATHS)); o.addProperty("mobs", p.getStatistic(Statistic.MOB_KILLS));
+        o.addProperty("play", p.getStatistic(Statistic.PLAY_ONE_MINUTE) / 1200); o.addProperty("kills", p.getStatistic(Statistic.PLAYER_KILLS)); o.addProperty("deaths", p.getStatistic(Statistic.DEATHS)); o.addProperty("mobs", p.getStatistic(Statistic.MOB_KILLS)); more(o, p);
         Double m = money(p); if (m != null) o.addProperty("money", Math.floor(m)); return o;
     }
     boolean hidden(Player p) { return p.hasMetadata("vanished"); } // set by the common vanish plugins
@@ -126,7 +153,7 @@ public final class Link extends JavaPlugin implements Listener {
     JsonObject message() {
         World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
         JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
-        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
+        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 3); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
         for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if ((beat % 10 == 1 || !shown.contains(p.getName())) && players.size() < 40) { players.add(stats(p)); shown.add(p.getName()); } } // stats every 5 minutes
         for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
         if (!listed) { listed = true; int n = 0; for (OfflinePlayer p : getServer().getOfflinePlayers()) if (p.getName() != null && n++ < 3000) past.add(p); }
@@ -142,7 +169,7 @@ public final class Link extends JavaPlugin implements Listener {
             try {
                 HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.2");
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.3");
                 try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
                 code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
             } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
@@ -162,6 +189,7 @@ public final class Link extends JavaPlugin implements Listener {
     }
     void read(JsonObject r) {
         List<String> b = new ArrayList<>(); for (JsonElement e : r.getAsJsonArray("bosses")) b.add(e.getAsString()); bosses = b;
+        if (r.has("pay")) pay(r.getAsJsonArray("pay"));
         if (!r.has("reached") || r.get("reached").isJsonNull()) return; JsonObject g = r.getAsJsonObject("reached"); String id = g.get("id").getAsString();
         if (id.equals(data.getString("last-goal"))) return; data.set("last-goal", id);
         int m = Math.max(0, Math.min(1440, g.get("xp").getAsInt())); if (m > 0) data.set("xp-until", System.currentTimeMillis() + m * 60000L); save();
