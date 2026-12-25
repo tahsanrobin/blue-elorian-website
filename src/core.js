@@ -372,7 +372,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
       if ((k === 'javaIp' || k === 'bedrockIp') && v) need(/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v), 'The server address can only have letters, numbers, dots and a port.');
       if (['bkash','nagad','rocket'].includes(k) && v) need(/^01\d{9,10}$/.test(v), 'Payment numbers start with 01 and have 11 digits (Rocket can have 12).');
       if (k === 'season' && v) need(SEASONS.includes(v), 'Choose a season from the list.');
-      if (k.startsWith('quest') && v) need(/^\d{1,5}$/.test(v) && Number(v) <= 10000, 'A mission reward must be from 0 to 10000.');
+      if (k.startsWith('quest') && v) need(/^\d{1,6}$/.test(v) && Number(v) <= 300000, 'A mission reward must be from 0 to 300000.');
       if (k.startsWith('off_') && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'A season offer must be from 0 to 90.');
       if (k === 'apply' && v) need(v === 'open' || v === 'closed', 'Choose open or closed.');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
