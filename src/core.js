@@ -1,6 +1,6 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // 
-import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from './catalog.js';
+import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
 const LEVEL = {officer:1, admin:2, owner:3};
 export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];

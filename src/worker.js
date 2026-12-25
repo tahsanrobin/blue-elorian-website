@@ -1,5 +1,5 @@
 // The server part: runs on Cloudflare Workers and keeps the data in a D1 database.
-import {handle} from '../public/core.js';
+import {handle} from './core.js';
 import {STAFF} from '../public/catalog.js';
 import {PAGES, href} from '../public/pages.js';
 let ready;
@@ -65,7 +65,7 @@ async function page(env, url, p) { // same page file, with the right title and d
   const r = await env.ASSETS.fetch(new Request(url.origin + '/')), who = p === 'player' ? (url.searchParams.get('p') || '').match(/^\.?[A-Za-z0-9_]{2,20}$/)?.[0] : '', [title, desc] = who ? [`${who} | Blue Elorian SMP`, `Player card of ${who}: rank, playtime, kills and more on Blue Elorian SMP.`] : PAGES[p], link = url.origin + href(p) + (who ? '?p=' + who : '');
   const set = v => ({element(e) { e.setAttribute('content', v); }});
   const out = new HTMLRewriter().on('title', {element(e) { e.setInnerContent(title); }}).on('meta[name=description]', set(desc)).on('meta[property="og:title"]', set(title)).on('meta[property="og:description"]', set(desc)).on('meta[property="og:url"]', set(link)).on('meta[property="og:image"]', set(url.origin + '/bg/night.jpg')).on('link[rel=canonical]', {element(e) { e.setAttribute('href', link); }})
-    .on('head', {element(e) { if (p === 'panel') e.append('<meta name="robots" content="noindex">', {html:true}); if (p === 'home') e.append(`<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org', '@type':'WebSite', name:'Blue Elorian SMP', url:link})}</script>`, {html:true}); }}).transform(r);
+    .on('head', {element(e) { if (p === 'home') e.append(`<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org', '@type':'WebSite', name:'Blue Elorian SMP', url:link})}</script>`, {html:true}); }}).transform(r);
   const h = new Headers(out.headers); h.set('content-security-policy', CSP); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'strict-origin-when-cross-origin'); h.set('cache-control', 'no-cache'); h.delete('etag');
   return new Response(out.body, {status:r.status, headers:h});
 }
@@ -73,8 +73,12 @@ const reply = (code, body, extra = {}) => new Response(JSON.stringify(body), {st
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/robots.txt') return new Response(`User-agent: *\nDisallow: /panel\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {headers:{'content-type':'text/plain'}});
-    if (url.pathname === '/sitemap.xml') return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(PAGES).filter(p => p !== 'panel').map(p => `<url><loc>${url.origin}${href(p)}</loc></url>`).join('')}</urlset>`, {headers:{'content-type':'application/xml'}});
+    if (url.pathname === '/robots.txt') return new Response(`User-agent: *\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {headers:{'content-type':'text/plain'}});
+    if (url.pathname === '/sitemap.xml') return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(PAGES).map(p => `<url><loc>${url.origin}${href(p)}</loc></url>`).join('')}</urlset>`, {headers:{'content-type':'application/xml'}});
+    if (url.pathname === '/panel') { // the staff panel is its own page, with no link from the public site
+      const r = await env.ASSETS.fetch(new Request(url.origin + '/panel')), h = new Headers(r.headers); h.set('content-security-policy', CSP); h.set('x-robots-tag', 'noindex, nofollow'); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'no-referrer'); h.set('cache-control', 'no-store'); return new Response(r.body, {status:r.status, headers:h});
+    }
+    if (url.pathname === '/staff.js') return new Response('Not found', {status:404});
     const p = url.pathname === '/' ? 'home' : url.pathname.slice(1);
     if (Object.hasOwn(PAGES, p) && (request.method === 'GET' || request.method === 'HEAD')) return page(env, url, p);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
@@ -92,6 +96,10 @@ export default {
       const head = url.pathname.match(/^\/api\/skin\/([A-Za-z0-9_]{3,16})$/); if (head) return skin(env.DB, head[1]);
       const file = url.pathname.match(/^\/api\/body\/(\.?[A-Za-z0-9_]{2,20})$/); if (file) return skinFile(env.DB, file[1]);
       const token = (request.headers.get('cookie') || '').match(/(?:^|; )be_staff=([0-9a-f]{64})/)?.[1];
+      if (url.pathname === '/api/staff.js') { // the staff tools, only for people who are signed in
+        const ok = request.method === 'GET' && (await handle({method:'GET', path:'staff/me', token}, {store:store(env.DB)})).status === 200; if (!ok) return new Response('Not found', {status:404, headers:{'cache-control':'no-store'}});
+        const f = await env.ASSETS.fetch(new Request(url.origin + '/staff.js')); return new Response(f.body, {status:f.status, headers:{'content-type':'text/javascript; charset=utf-8', 'x-content-type-options':'nosniff', 'cache-control':'no-store'}});
+      }
       const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], auth:request.headers.get('authorization') || '', ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify});
       if (r.dev) return reply(r.status, r.body, {'set-cookie':`be_dev=${r.dev}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000`});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});

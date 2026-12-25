@@ -19,7 +19,6 @@ export const PAGES = {
   staff:['Staff team | Blue Elorian SMP','Meet the staff and apply to join the team.'],
   faq:['FAQ | Blue Elorian SMP','Answers about joining, buying, voting and getting help.'],
   vote:['Vote | Blue Elorian SMP','Vote for Blue Elorian SMP and help new players find us.'],
-  support:['Support | Blue Elorian SMP','Track an order or send a ticket to the staff.'],
-  panel:['Staff area | Blue Elorian SMP','For staff only.']
+  support:['Support | Blue Elorian SMP','Track an order or send a ticket to the staff.']
 };
 export const href = p => p === 'home' ? '/' : '/' + p;
