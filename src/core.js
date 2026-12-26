@@ -95,7 +95,7 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
     const h = (Array.isArray(body.h) ? body.h : []).slice(-4).map(x => ({q:text(x?.q, 400), a:text(x?.a, 900)})).filter(x => x.q && x.a);
     await limit('ai', 12, 10); await limit('aiday', 50, 1440); need(await store.hit(`ai:all:${Math.floor(now / 864e5)}`, now + 2 * 864e5) <= DAILY_MAX, 'Elorian AI has answered enough for today. It is back tomorrow. Until then, use the Support page.', 429);
     const s = await shop(), [rules, faq, team, news, events, b, w, live] = await Promise.all([store.get('page', 'rules'), store.get('page', 'faq'), store.get('page', 'team'), store.list('news', 3), store.list('event', 10), boards(), store.get('world', 'live'), S.javaIp && status ? status(S.javaIp) : null]);
-    const a = await ask(ai, facts({S, items:s.items.filter(i => !i.off).map(i => waits(i) ? {...i, soon:true} : i), perks:s.perks, rules, faq, team, news, events:events.filter(e => e.start > now), boards:b, live, now, v:w?.v || 0}), h, q); need(a, 'Elorian AI could not answer right now. Please try again in a minute.', 503); return {body:{a}};
+    const a = await ask(ai, facts({S, items:s.items.filter(i => !i.off).map(i => waits(i) ? {...i, soon:true} : i), perks:s.perks, rules, faq, team, news, events:events.filter(e => e.start > now), boards:b, live, now, v:w?.v || 0, notes:(await store.get('page', 'ai'))?.text || ''}), h, q); need(a, 'Elorian AI could not answer right now. Please try again in a minute.', 503); return {body:{a}};
   }
   if (at === 'POST quote') {
     await limit('quote', 200, 10); const c = await getCoupon(body.coupon);
@@ -339,9 +339,11 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
     const perks = text2(body.text).map(l => { const x = l.split('|').map(y => text(y, 40)); need(x.length === c + 1 && x.every(Boolean), `Write "${x[0]}" with ${c} values, one for each rank, with | between them.`); return [x[0], x.slice(1)]; });
     await saveShop({...s, perks}, s.items); await log(u, 'Changed the rank table'); return {body:{ok:true}};
   }
+  if (at === 'GET staff/ai') { await me(3); return {body:{text:(await store.get('page', 'ai'))?.text || ''}}; }
   if (at === 'POST staff/page') {
     const u = await me(2), id = body.id; let v;
-    if (id === 'rules' || id === 'faq') {
+    if (id === 'ai') { need(u.role === 'owner', 'Only the owner can teach the AI.', 403); v = {text:String(body.text || '').replace(/\r/g, '').trim().slice(0, 3000)}; }
+    else if (id === 'rules' || id === 'faq') {
       v = String(body.text || '').replace(/\r/g, '').slice(0, 12000).split(/\n\s*\n/).map(b => { const [t, ...x] = b.trim().split('\n'); return [text(t, 140), text(x.join(' '), 700)]; }).filter(x => x[0]).slice(0, 40);
       need(v.length && v.every(x => x[1]), 'Each part needs a title line and a text line below it, then an empty line.');
     } else {
