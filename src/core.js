@@ -3,6 +3,7 @@
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
 import {ask, facts, DAILY_MAX} from './ai.js';
 import {realm} from './realm.js';
+import {market, takeMarket, suspicious} from './market.js';
 import {GIFTS, NEED, BACKS, FRAMES, gift, war, look, rankLevel} from '../public/extras.js';
 import {step, progress, payFor, weekNo, weekEnd, dayEnd, BADGES, track, gains, months, reached, dayNo, monthOf, RACE} from '../public/quests.js';
 const LEVEL = {officer:1, admin:2, owner:3};
@@ -136,6 +137,7 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
   };
   const bossList = async () => (await store.get('world', 'bosses')) || [];
   const extra = await realm({at, body, store, now, S, need, text, limit, me, gamer, log, tell, notify, md, teams}); if (extra) return extra;
+  const goods = await market({at, store, me}); if (goods) return goods;
   if (at === 'POST server/push') {
     const l = await store.get('world', 'link'), key = /^Bearer (be_[0-9a-f]{48})$/.exec(auth)?.[1];
     if (!(l && key && await sha(key) === l.hash)) { await limit('push', 60, 10); throw new Err(401, 'Wrong key.'); }
@@ -169,6 +171,13 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
         const ready = body.teamsReady !== false; if (JSON.stringify(old?.list) !== JSON.stringify(list) || (old?.ready ?? true) !== ready) await store.put('world', 'teams', {list, at:now, ready}, now); if (old && ready && old.ready !== false) for (const t of list) if (!old.list.some(o => o.id === t.id)) await tell(`team:${t.id}`, 'team', t.name, t.id);
       }
       for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; queue.push(['put', 'kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t]); await tell(`boss:${t}:${k.by.toLowerCase()}`, 'boss', k.by, k.boss, t); }
+      const deal = takeMarket({body, now, text, int, arr, NAME}); if (deal.market) queue.push(['put', 'world', 'market', deal.market, now]);
+      if (deal.log.length) { // every step of every trade is kept for the staff
+        const had = await store.have('mlog', deal.log.map(t => t.id)), fresh = deal.log.filter(t => !had.includes(t.id)), pr = (await store.get('world', 'prices')) || {}, sales = fresh.filter(t => t.t === 'sale');
+        for (const t of sales) { const m = t.x.match(/^(\d+) x ([A-Za-z0-9 ]+?)(?= "|,|$)/); if (!m) continue; const k = m[2].trim().toUpperCase().replace(/ /g, '_'), one = t.n / (+m[1] || 1), [avg, c] = pr[k] || [0, 0]; if (c >= 3) t.usual = Math.round(avg * m[1]); if (c < 3 || one < avg * 5 && one > avg / 5) pr[k] = [(avg * Math.min(c, 20) + one) / (Math.min(c, 20) + 1), c + 1]; } // wild prices do not move the usual price
+        for (const t of fresh) queue.push(['add', 'mlog', t.id, t, t.at]); if (sales.length) queue.push(['put', 'world', 'prices', pr, now]);
+        const odd = suspicious(fresh).filter(t => t.why.length); if (odd.length && S.orderHook && notify) await notify(S.orderHook, odd.slice(0, 6).map(t => `\u26a0\ufe0f **Check this trade**: ${md(t.a)}${t.b ? ' and ' + md(t.b) : ''}, ${md(t.x)}, $${num(t.n)}. ${t.why.join('. ')}`).join('\n'));
+      }
       queue.push(['put', 'world', 'live', {id, v:ver, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now]); if (S.liveHook) { const l = queue.filter(x => x[0] === 'add' && x[1] === 'story').slice(0, 80), had = await store.have('story', l.map(x => x[2])); told.push(...l.filter(x => !had.includes(x[2])).map(x => x[3])); } await store.batch(queue); queue = null;
       if (now - ((await store.get('boards', 'auto'))?.at || 0) > 12e5) { /* every 20 minutes: this reads all players, and the free plan counts every read */ const top = async (f, by = 1) => (await store.top(f, 10)).map(p => ({n:p.n, v:Math.floor((p[f] || 0) / by)})).filter(x => x.v > 0); const old = await store.get('boards', 'auto'), k = monthOf(now), race = async m => { const l = await store.month(m); return Object.fromEntries(RACE.map(([f]) => [f, l.map(p => ({n:p.n, v:f === 'play' ? Math.floor(p.play / 60) : p[f] || 0})).filter(x => x.v > 0).sort((x, y) => y.v - x.v).slice(0, 10)])); }, b = {money:await top('money'), kills:await top('kills'), playtime:await top('play', 60), month:{k, ...await race(k)}, at:now, lead:1};
         if (old?.month && old.month.k < k) { const r = await race(old.month.k), c = {k:old.month.k, ...Object.fromEntries(RACE.map(([f]) => [f, (r[f] || []).slice(0, 3)]))}; if (RACE.some(([f]) => c[f].length) && await store.add('champ', c.k, c, now)) for (const [f] of RACE) if (c[f][0]) await tell(`champ:${c.k}:${f}`, 'champ', c[f][0].n, f); } await store.put('boards', 'auto', b, now); await runWar(); for (const f of ['money','kills','playtime']) if (b[f][0] && (!old?.lead || old[f]?.[0]?.n !== b[f][0].n)) await tell(`top:${f}:${b[f][0].n.toLowerCase()}:${dayNo(now)}`, 'top', b[f][0].n, f); }

@@ -33,13 +33,13 @@ public final class Link extends JavaPlugin implements Listener {
     List<String> bosses = new ArrayList<>();
     JsonObject waiting;                              // a message that has not arrived yet, sent again with the same id
     final Deque<OfflinePlayer> past = new ArrayDeque<>(); // everyone who played before, sent a few at a time so nothing lags
-    boolean listed; boolean busy; String state = "not connected yet"; String lastProblem = ""; String teamState = "no team plugin found"; Sea sea;
+    boolean listed; boolean busy; String state = "not connected yet"; String lastProblem = ""; String teamState = "no team plugin found"; Sea sea; Trade trade;
 
     @Override public void onEnable() {
         saveDefaultConfig();
         dataFile = new File(getDataFolder(), "data.yml"); data = YamlConfiguration.loadConfiguration(dataFile);
         votes = data.getInt("votes"); mobs = data.getInt("mobs"); blocks = data.getInt("blocks"); minutes = data.getInt("minutes");
-        getServer().getPluginManager().registerEvents(this, this); hookVotes();
+        trade = new Trade(this); getServer().getPluginManager().registerEvents(this, this); hookVotes();
         if (getConfig().getInt("hide-passwords", 1) != 0) try { Hide.begin(); } catch (RuntimeException | LinkageError e) { getLogger().warning("Login passwords could not be hidden from the console: " + e); }
         getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 600L); // every 30 seconds
         if (key().isEmpty()) getLogger().info("Not connected. Make a key on the website, then type: belink key YOUR_KEY");
@@ -53,7 +53,7 @@ public final class Link extends JavaPlugin implements Listener {
     }
     /** Puts the counts of an unsent message back, so nothing is lost when the server stops. */
     void giveBack() {
-        if (waiting == null) return; JsonObject c = waiting.getAsJsonObject("counts");
+        if (waiting == null) return; if (trade != null) trade.again(waiting); JsonObject c = waiting.getAsJsonObject("counts");
         votes += c.get("votes").getAsInt(); mobs += c.get("mobs").getAsInt(); blocks += c.get("blocks").getAsInt(); minutes += c.get("minutes").getAsInt(); waiting = null;
     }
 
@@ -68,7 +68,7 @@ public final class Link extends JavaPlugin implements Listener {
     }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void onBreak(BlockBreakEvent e) { blocks++; }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void onDeath(EntityDeathEvent e) {
-        LivingEntity m = e.getEntity(); Player p = m.getKiller(); if (p == null || m instanceof Player) return; mobs++;
+        LivingEntity m = e.getEntity(); Player p = m.getKiller(); if (p == null) return; if (m instanceof Player dead) { if (trade != null && dead != p) trade.killed(p, dead); return; } mobs++;
         if (m.getMaxHealth() < getConfig().getDouble("boss-min-health", 100)) return;
         String boss = bossName(m.getCustomName(), m.getType().name(), bosses); if (boss == null || kills.size() >= MAX_KILLS) return;
         JsonObject k = new JsonObject(); k.addProperty("boss", boss); k.addProperty("by", p.getName()); k.addProperty("at", System.currentTimeMillis()); kills.add(k);
@@ -205,6 +205,21 @@ public final class Link extends JavaPlugin implements Listener {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { getLogger().warning("A mission reward could not be paid: " + e); }
         return false;
     }
+    /** One step with the economy plugin. When its answer is unclear, the balance before and after decides, so no money can get lost. */
+    boolean eco(String what, OfflinePlayer p, double sum) {
+        boolean out = what.equals("withdrawPlayer"); Double before = money(p); if (before == null || !(sum > 0) || out && before < sum) return false; boolean yes = false;
+        try {
+            for (Class<?> c : getServer().getServicesManager().getKnownServices()) if (c.getName().equals("net.milkbowl.vault.economy.Economy")) {
+                Object eco = getServer().getServicesManager().load(c); if (eco == null) return false; Object r = c.getMethod(what, OfflinePlayer.class, double.class).invoke(eco, p, sum); yes = Boolean.TRUE.equals(r.getClass().getMethod("transactionSuccess").invoke(r)); break;
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { getLogger().warning("The economy gave an unclear answer, the balance is checked: " + e); }
+        Double after = money(p); if (after == null) return yes; double moved = out ? before - after : after - before; return Math.abs(moved - sum) < 0.02 + sum * 1e-9;
+    }
+    boolean hasEco() { for (Class<?> c : getServer().getServicesManager().getKnownServices()) if (c.getName().equals("net.milkbowl.vault.economy.Economy")) return true; return false; }
+    boolean sameTeam(String a, String b) {
+        JsonArray t = null; try { t = sea != null ? sea.teams() : teams(); } catch (RuntimeException ignored) { /* no teams known */ } if (t == null) return false;
+        for (JsonElement e : t) { boolean x = false, y = false; for (JsonElement q : e.getAsJsonObject().getAsJsonArray("members")) { String n = q.getAsJsonObject().get("n").getAsString(); x |= n.equalsIgnoreCase(a); y |= n.equalsIgnoreCase(b); } if (x && y) return true; } return false;
+    }
     List<String> allowed() { return getConfig().getStringList("deliver-commands"); }
     /** Gives paid orders. Only a command that this server's owner allowed with  belink allow  can run, so the website cannot make up its own. */
     void give(JsonArray list) {
@@ -229,7 +244,7 @@ public final class Link extends JavaPlugin implements Listener {
     void tick() {
         minutes += beat % 2 == 0 ? getServer().getOnlinePlayers().size() : 0; beat++;
         there.keySet().removeIf(n -> getServer().getPlayerExact(n) == null); for (Player p : getServer().getOnlinePlayers()) there.merge(p.getName(), 1, Integer::sum);
-        push();
+        if (trade != null) trade.tick(); push();
     }
     void push() {
         if (busy || key().isEmpty()) return;
@@ -239,7 +254,7 @@ public final class Link extends JavaPlugin implements Listener {
     JsonObject message() {
         World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
         JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
-        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 5); JsonArray cs = new JsonArray(); codes.forEach((n, z) -> { JsonObject x = new JsonObject(); x.addProperty("n", n); x.addProperty("code", z); cs.add(x); }); codes.clear(); o.add("codes", cs); JsonArray gv = new JsonArray(), al = new JsonArray(); for (JsonObject g : given.values()) if (gv.size() < 6) gv.add(g); for (JsonElement x : gv) given.remove(x.getAsJsonObject().get("id").getAsString()); o.add("given", gv); for (String x : allowed()) al.add(x); o.add("allowed", al); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } seaTeams(o); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
+        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 6); if (trade != null) trade.into(o, beat); JsonArray cs = new JsonArray(); codes.forEach((n, z) -> { JsonObject x = new JsonObject(); x.addProperty("n", n); x.addProperty("code", z); cs.add(x); }); codes.clear(); o.add("codes", cs); JsonArray gv = new JsonArray(), al = new JsonArray(); for (JsonObject g : given.values()) if (gv.size() < 6) gv.add(g); for (JsonElement x : gv) given.remove(x.getAsJsonObject().get("id").getAsString()); o.add("given", gv); for (String x : allowed()) al.add(x); o.add("allowed", al); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } seaTeams(o); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
         for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if ((beat % 10 == 1 || !shown.contains(p.getName())) && players.size() < 40) { players.add(stats(p)); shown.add(p.getName()); } } // stats every 5 minutes
         for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
         if (!listed) { listed = true; int n = 0; for (OfflinePlayer p : getServer().getOfflinePlayers()) if (p.getName() != null && n++ < 3000) past.add(p); }
@@ -255,7 +270,7 @@ public final class Link extends JavaPlugin implements Listener {
             try {
                 HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.7");
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.8");
                 try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
                 code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
             } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
@@ -293,6 +308,7 @@ public final class Link extends JavaPlugin implements Listener {
             p.sendMessage(ChatColor.AQUA + "Your website code: " + ChatColor.GOLD + b); p.sendMessage(ChatColor.WHITE + "Open the website, Menu, My account. The code works for 10 minutes."); p.sendMessage(ChatColor.GOLD + "Never give this code to anyone. Staff will never ask for it."); return true;
         }
         if (c != null && c.getName().equalsIgnoreCase("joinmessage")) { if (s instanceof Player p) joinMessage(p, a); else s.sendMessage("Players use this command in the game."); return true; }
+        if (c != null && (c.getName().equalsIgnoreCase("market") || c.getName().equalsIgnoreCase("bounty"))) { if (!(s instanceof Player p)) s.sendMessage("Players use this command in the game."); else if (c.getName().equalsIgnoreCase("market")) trade.market(p, a); else trade.bounty(p, a); return true; }
         if (!(s instanceof ConsoleCommandSender)) { s.sendMessage("Use this command in the server console."); return true; }
         if (a.length == 2 && a[0].equalsIgnoreCase("key")) { getConfig().set("key", a[1].trim()); saveConfig(); state = "key saved, connecting"; lastProblem = ""; s.sendMessage("Key saved. The website gets its first data within 30 seconds. Check with: belink status"); }
         else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay() + " | Teams: " + teamState + " | Allowed deliveries: " + allowed().size());
@@ -300,6 +316,7 @@ public final class Link extends JavaPlugin implements Listener {
         else if (a.length == 2 && a[0].equalsIgnoreCase("ranks") && a[1].equalsIgnoreCase("go")) setupRanks(s);
         else if (a.length == 1 && a[0].equalsIgnoreCase("ranks")) s.sendMessage("This makes the LuckPerms groups vip, vip+, mvp and mvp+ with their tags, pets and trails (groups you already have keep their own tag), lets the website deliver them, and leaves only pets and trails on in UltraCosmetics. Start it with: belink ranks go");
         else if (a.length == 2 && a[0].equalsIgnoreCase("joinclear")) { OfflinePlayer p = getServer().getOfflinePlayerIfCached(a[1]); if (p == null) s.sendMessage("This player was never here."); else { data.set("join." + p.getUniqueId(), null); save(); s.sendMessage("Join message removed for " + a[1] + "."); } }
+        else if (a.length > 0 && (a[0].equalsIgnoreCase("market") || a[0].equalsIgnoreCase("bounty"))) return trade.console(s, a);
         else if (a.length > 2 && a[0].equalsIgnoreCase("allow")) {
             String t = String.join(" ", Arrays.copyOfRange(a, 1, a.length)).trim(); if (t.startsWith("/")) t = t.substring(1); List<String> l = new ArrayList<>(allowed());
             if (!t.contains("{player}") || t.toLowerCase(Locale.ROOT).matches("(minecraft:)?(op|deop|stop|ban|ban-ip|pardon|whitelist|belink|reload|execute|sudo) .*") || t.contains("*")) { s.sendMessage("This command cannot be allowed. It needs {player} and must give an item or a rank."); return true; }

@@ -1,5 +1,5 @@
 name: BlueElorianLink
-version: 1.7.1
+version: 1.8.0
 main: blueelorian.Link
 api-version: '26.3'
 description: Sends the world time, weather, player stats, boss kills and community goal to the Blue Elorian website.
@@ -7,7 +7,7 @@ softdepend: [LuckPerms, Vault, Essentials, Votifier, NuVotifier, BetterTeams, Se
 commands:
   belink:
     description: Connect this server to the website. Console only.
-    usage: /belink key <key> | status | vote | max <0-300000> | allow <command> | allowed | deny <number> | ranks | joinclear <player>
+    usage: /belink key <key> | status | vote | max <0-300000> | allow <command> | allowed | deny <number> | ranks | joinclear <player> | market | bounty
   weblogin:
     description: Get a code to sign in on the website.
     usage: /weblogin
@@ -16,6 +16,14 @@ commands:
     description: Set the message everyone sees when you join.
     usage: /joinmessage <text> | off
     aliases: [joinmsg]
+  market:
+    description: Buy and sell safely. The server keeps the item and the money.
+    usage: /market
+    aliases: [emarket]
+  bounty:
+    description: The wanted board.
+    usage: /bounty
+    aliases: [wanted]
 permissions:
   blueelorian.joinmessage:
     description: May set an own join message.
