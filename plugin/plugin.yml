@@ -1,5 +1,5 @@
 name: BlueElorianLink
-version: 1.7.0
+version: 1.7.1
 main: blueelorian.Link
 api-version: '26.3'
 description: Sends the world time, weather, player stats, boss kills and community goal to the Blue Elorian website.

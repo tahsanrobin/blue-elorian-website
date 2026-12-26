@@ -69,11 +69,14 @@ async function skin(db, name) { // Minecraft head, only for people on the staff 
   } catch { return none; }
 }
 async function skinFile(db, name) { // the skin file of a player, drawn on the player card
-  const none = new Response('Not found', {status:404}), r = await db.prepare("SELECT data FROM docs WHERE kind='player' AND id=?").bind(name.toLowerCase()).first(), h = r && JSON.parse(r.data).skin; if (!h) return none;
-  try {
-    const f = await fetch('https://textures.minecraft.net/texture/' + h, {cf:{cacheTtl:604800, cacheEverything:true}, signal:AbortSignal.timeout(5000)}); if (!f.ok) return none; const b = await f.arrayBuffer(), s = new Uint8Array(b);
-    return b.byteLength > 100000 || s[0] !== 137 || s[1] !== 80 ? none : new Response(b, {headers:{'content-type':'image/png', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=3600'}});
-  } catch { return none; }
+  const none = new Response('Not found', {status:404, headers:{'cache-control':'public, max-age=600'}}), r = await db.prepare("SELECT data FROM docs WHERE kind='player' AND id=?").bind(name.toLowerCase()).first(); if (!r) return none; // only names that played on the server
+  const get = (u, sec) => fetch(u, {cf:{cacheTtl:sec, cacheEverything:true}, signal:AbortSignal.timeout(5000)}), png = async u => { try { const f = await get(u, 86400); if (!f.ok) return null; const b = await f.arrayBuffer(), s = new Uint8Array(b); return b.byteLength > 100000 || s[0] !== 137 || s[1] !== 80 ? null : b; } catch { return null; } };
+  const p = JSON.parse(r.data), tex = h => /^[0-9a-f]{40,64}$/.test(h || '') ? png('https://textures.minecraft.net/texture/' + h) : null; let b = await tex(p.skin);
+  if (!b && p.n[0] !== '.') b = await png('https://mc-heads.net/skin/' + p.n); // the server sent no skin, for example because the player was offline: look it up by name
+  if (!b && p.n[0] === '.') try { // Bedrock players: their Xbox name, then the skin that Geyser keeps
+    const x = await get('https://api.geysermc.org/v2/xbox/xuid/' + encodeURIComponent(p.n.slice(1).replace(/_/g, ' ')), 86400), id = x.ok && String((await x.json()).xuid || ''); if (/^\d{10,20}$/.test(id)) { const s = await get('https://api.geysermc.org/v2/skin/' + id, 86400); if (s.ok) b = await tex((await s.json()).texture_id); }
+  } catch { /* the page draws a plain figure */ }
+  return b ? new Response(b, {headers:{'content-type':'image/png', 'x-content-type-options':'nosniff', 'cache-control':'public, max-age=3600'}}) : none;
 }
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 async function page(env, url, p) { // same page file, with the right title and description for each address

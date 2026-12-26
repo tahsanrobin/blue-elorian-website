@@ -1,5 +1,5 @@
 // A Minecraft figure made of plain page boxes. It turns, walks and can be dragged. Works on phones without 3D graphics.
-import {load, plain} from './player.js';
+import {load, plain, slimOf} from './player.js';
 const files = new Map();
 const flip = (g, s, sx, sy, w, h, dx, dy) => { g.save(); g.translate(dx + w, dy); g.scale(-1, 1); g.drawImage(s, sx, sy, w, h, 0, 0, w, h); g.restore(); };
 function limb(g, s, sx, sy, dx, dy) { // old skins have one arm and one leg, the other side is the mirror of it
@@ -28,8 +28,8 @@ function box(url, k, u, v, w, h, d, over) {
   face(u + d, v, w, d, `rotateX(90deg) translateZ(${h * k / 2}px)`, 0); face(u + d + w, v, w, d, `rotateX(-90deg) translateZ(${h * k / 2}px)`, .45); if (over) b.style.transform = `scale3d(${1 + over / w},${1 + over / h},${1 + over / d})`; return b;
 }
 /** Puts the figure into el. turn: where it looks at the start. */
-export async function figure(el, name, slim, turn = -28) {
-  const {c, own} = await skinOf(name); if (!el.isConnected) return; const url = c.toDataURL(), k = (el.clientHeight || 320) / 38, a = own && slim ? 3 : 4, rig = document.createElement('div'); rig.className = 'rig';
+export async function figure(el, name, _slim, turn = -28) {
+  const {c, own} = await skinOf(name); if (!el.isConnected) return; const url = c.toDataURL(), k = (el.clientHeight || 320) / 38, a = own && slimOf(c) ? 3 : 4, rig = document.createElement('div'); rig.className = 'rig';
   const part = (x, y, pivot, uv, over, w, h, d, inflate) => { const p = document.createElement('div'); p.style.cssText = `left:${x * k}px;top:${(y - 16) * k}px;transform-origin:0 ${pivot * k}px`; p.append(box(url, k, ...uv, w, h, d), box(url, k, ...over, w, h, d, inflate)); rig.append(p); return p; };
   const head = part(0, 4, 4, [0, 0], [32, 0], 8, 8, 8, 1); part(0, 14, 0, [16, 16], [16, 32], 8, 12, 4, .5);
   const ar = part(-4 - a / 2, 14, -5, [40, 16], [40, 32], a, 12, 4, .5), al = part(4 + a / 2, 14, -5, [32, 48], [48, 48], a, 12, 4, .5), lr = part(-2, 26, -6, [0, 16], [0, 32], 4, 12, 4, .5), ll = part(2, 26, -6, [16, 48], [0, 48], 4, 12, 4, .5);

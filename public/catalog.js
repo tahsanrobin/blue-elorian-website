@@ -5,13 +5,13 @@
 export const CATS = [['ranks','Ranks'],['bundles','Bundles'],['keys','Crate keys'],['coins','Coins'],['cosmetics','Cosmetics'],['skins','Armor and tool skins'],['boosters','Boosters']];
 export const ITEMS = [
   {id:'vip',cat:'ranks',n:'VIP',p:150,img:'frost',d:['VIP chat tag','Discord role','1 particle trail'],cmd:'lp user {player} parent add vip'},
-  {id:'vipplus',cat:'ranks',n:'VIP+',p:300,img:'glacier',d:['Everything in VIP','Coloured chat','3 particle trails','2 pets','1 moon key every month'],cmd:'lp user {player} parent add vipplus'},
+  {id:'vipplus',cat:'ranks',n:'VIP+',p:300,img:'glacier',d:['Everything in VIP','Coloured chat','3 particle trails','2 pets','1 moon key every month'],cmd:'lp user {player} parent add vip+'},
   {id:'mvp',cat:'ranks',n:'MVP',p:500,img:'lunar',d:['Everything in VIP+','Custom join message','6 particle trails','4 pets','2 moon keys every month'],cmd:'lp user {player} parent add mvp'},
-  {id:'mvpplus',cat:'ranks',n:'MVP+',p:900,img:'elorian',d:['Everything in MVP','Animated name tag','All particle trails','All pets','4 moon keys every month'],cmd:'lp user {player} parent add mvpplus'},
+  {id:'mvpplus',cat:'ranks',n:'MVP+',p:900,img:'elorian',d:['Everything in MVP','Animated name tag','All particle trails','All pets','4 moon keys every month'],cmd:'lp user {player} parent add mvp+'},
   // Examples. They are hidden from the store until the owner shows them in Staff area > Shop.
   {id:'b-start',cat:'bundles',off:true,n:'Starter bundle',p:199,was:260,img:'starter',d:['VIP rank','1 moon crate key','500 moon coins'],cmd:'lp user {player} parent add vip'},
   {id:'b-moon',cat:'bundles',off:true,n:'Lunar bundle',p:699,was:850,img:'bundlemoon',d:['MVP rank','5 moon crate keys','1,200 moon coins'],cmd:'lp user {player} parent add mvp'},
-  {id:'b-elo',cat:'bundles',off:true,n:'Elorian bundle',p:1299,was:1650,img:'bundleelorian',d:['MVP+ rank','10 moon crate keys','3,000 moon coins','Ice wings'],cmd:'lp user {player} parent add mvpplus'},
+  {id:'b-elo',cat:'bundles',off:true,n:'Elorian bundle',p:1299,was:1650,img:'bundleelorian',d:['MVP+ rank','10 moon crate keys','3,000 moon coins','Ice wings'],cmd:'lp user {player} parent add mvp+'},
   {id:'b-win',cat:'bundles',off:true,n:'Winter bundle',p:299,was:380,img:'winter',d:['Snow fox pet','Ice wings','Wizard hat']},
   {id:'k1',cat:'keys',off:true,n:'1 moon key',p:60,img:'key',d:['Opens one moon crate','Cosmetic rewards only','Drop chances shown in game']},
   {id:'k5',cat:'keys',off:true,n:'5 moon keys',p:250,was:300,img:'key10',d:['Opens five moon crates','Cosmetic rewards only','Drop chances shown in game']},

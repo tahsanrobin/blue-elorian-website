@@ -89,9 +89,9 @@ public final class Link extends JavaPlugin implements Listener {
     }
     /** Runs the setup one command after the other, so LuckPerms can keep up. */
     void setupRanks(CommandSender s) {
-        List<String> l = Ranks.commands(); int i = 0; for (String c : l) getServer().getScheduler().runTaskLater(this, () -> getServer().dispatchCommand(getServer().getConsoleSender(), c), 10L * ++i);
+        List<String> l = Ranks.commands(groups()); int i = 0; for (String c : l) getServer().getScheduler().runTaskLater(this, () -> getServer().dispatchCommand(getServer().getConsoleSender(), c), 10L * ++i);
         Set<String> all = new LinkedHashSet<>(allowed()); all.addAll(Ranks.deliveries()); getConfig().set("deliver-commands", new ArrayList<>(all)); saveConfig();
-        String uc = Ranks.cosmeticsFile(new File(getDataFolder().getAbsoluteFile().getParentFile(), "UltraCosmetics")); getServer().getScheduler().runTaskLater(this, () -> s.sendMessage("Ranks are ready: vip, vipplus, mvp, mvpplus. Automatic delivery is on for them. " + uc), 10L * ++i);
+        String uc = Ranks.cosmeticsFile(new File(getDataFolder().getAbsoluteFile().getParentFile(), "UltraCosmetics")); getServer().getScheduler().runTaskLater(this, () -> s.sendMessage("Ranks are ready: vip, vip+, mvp, mvp+. Automatic delivery is on for them. " + uc), 10L * ++i);
         s.sendMessage("Setting up the ranks. This takes about " + (l.size() / 2 + 1) + " seconds, please wait.");
     }
     static String plain(String s) { return s == null ? "" : s.replaceAll("(?i)[\u00a7&](x|#[0-9a-f]{6}|[0-9a-fk-or])", "").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
@@ -112,6 +112,17 @@ public final class Link extends JavaPlugin implements Listener {
             if (u != null) { o.addProperty("skin", u.getPath().replaceAll(".*/", "")); o.addProperty("slim", t.getSkinModel() == PlayerTextures.SkinModel.SLIM); }
         } catch (RuntimeException ignored) { /* no skin data, the website draws a plain one */ }
         return o;
+    }
+    /** The names of the LuckPerms groups that already exist. */
+    Set<String> groups() {
+        Set<String> r = new HashSet<>();
+        try {
+            for (Class<?> c : getServer().getServicesManager().getKnownServices()) if (c.getName().equals("net.luckperms.api.LuckPerms")) {
+                ClassLoader l = c.getClassLoader(); Object m = c.getMethod("getGroupManager").invoke(getServer().getServicesManager().load(c));
+                for (Object g : (Iterable<?>) Class.forName("net.luckperms.api.model.group.GroupManager", true, l).getMethod("getLoadedGroups").invoke(m)) r.add(String.valueOf(Class.forName("net.luckperms.api.model.group.Group", true, l).getMethod("getName").invoke(g)));
+            }
+        } catch (ReflectiveOperationException | LinkageError e) { getLogger().warning("The LuckPerms groups could not be read: " + e); }
+        return r;
     }
     /** The main LuckPerms group, or an empty text without LuckPerms. */
     String rank(Player p) {
@@ -287,7 +298,7 @@ public final class Link extends JavaPlugin implements Listener {
         else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay() + " | Teams: " + teamState + " | Allowed deliveries: " + allowed().size());
         else if (a.length == 2 && a[0].equalsIgnoreCase("max") && a[1].matches("\\d{1,6}") && Integer.parseInt(a[1]) <= TOP_PAY) { getConfig().set("mission-max-money", Integer.parseInt(a[1])); saveConfig(); data.set("max-chosen", true); save(); s.sendMessage("Highest mission reward is now " + maxPay() + "."); }
         else if (a.length == 2 && a[0].equalsIgnoreCase("ranks") && a[1].equalsIgnoreCase("go")) setupRanks(s);
-        else if (a.length == 1 && a[0].equalsIgnoreCase("ranks")) s.sendMessage("This makes the LuckPerms groups vip, vipplus, mvp and mvpplus with their tags, pets and trails, lets the website deliver them, and leaves only pets and trails on in UltraCosmetics. Start it with: belink ranks go");
+        else if (a.length == 1 && a[0].equalsIgnoreCase("ranks")) s.sendMessage("This makes the LuckPerms groups vip, vip+, mvp and mvp+ with their tags, pets and trails (groups you already have keep their own tag), lets the website deliver them, and leaves only pets and trails on in UltraCosmetics. Start it with: belink ranks go");
         else if (a.length == 2 && a[0].equalsIgnoreCase("joinclear")) { OfflinePlayer p = getServer().getOfflinePlayerIfCached(a[1]); if (p == null) s.sendMessage("This player was never here."); else { data.set("join." + p.getUniqueId(), null); save(); s.sendMessage("Join message removed for " + a[1] + "."); } }
         else if (a.length > 2 && a[0].equalsIgnoreCase("allow")) {
             String t = String.join(" ", Arrays.copyOfRange(a, 1, a.length)).trim(); if (t.startsWith("/")) t = t.substring(1); List<String> l = new ArrayList<>(allowed());

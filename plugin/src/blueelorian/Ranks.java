@@ -8,19 +8,22 @@ import java.util.*;
 /** Sets up the four store ranks with one console command:  belink ranks go */
 final class Ranks {
     /** The LuckPerms commands. Running them twice changes nothing. */
-    static List<String> commands() {
+    static List<String> commands() { return commands(Set.of()); }
+    /** Groups in have already exist: their tag and weight stay as the owner made them, only the perks are added. */
+    static List<String> commands(Set<String> have) {
         List<String> l = new ArrayList<>(); String fx = "ultracosmetics.particleeffects.", pet = "ultracosmetics.pets.";
         rank(l, "vip", 10, "&a[VIP] &r", null, fx + "snowcloud");
-        rank(l, "vipplus", 20, "&3[VIP+] &r", "vip", fx + "flamerings", fx + "greensparks", pet + "dog", pet + "kitty", "essentials.chat.color");
-        rank(l, "mvp", 30, "&b[MVP] &r", "vipplus", fx + "inlove", fx + "enderaura", fx + "angelwings", pet + "fox", pet + "panda", "blueelorian.joinmessage");
-        rank(l, "mvpplus", 40, "&6[MVP+] &r", "mvp", fx + "*", pet + "*");
+        rank(l, "vip+", 20, "&3[VIP+] &r", "vip", fx + "flamerings", fx + "greensparks", pet + "dog", pet + "kitty", "essentials.chat.color");
+        rank(l, "mvp", 30, "&b[MVP] &r", "vip+", fx + "inlove", fx + "enderaura", fx + "angelwings", pet + "fox", pet + "panda", "blueelorian.joinmessage");
+        rank(l, "mvp+", 40, "&6[MVP+] &r", "mvp", fx + "*", pet + "*");
+        l.removeIf(c -> have.stream().anyMatch(g -> c.equals("lp creategroup " + g) || c.startsWith("lp group " + g + " setweight ") || c.startsWith("lp group " + g + " meta ")));
         return l;
     }
     private static void rank(List<String> l, String g, int weight, String prefix, String parent, String... perms) {
         l.add("lp creategroup " + g); l.add("lp group " + g + " setweight " + weight); l.add("lp group " + g + " meta setprefix " + weight + " \"" + prefix + "\""); if (parent != null) l.add("lp group " + g + " parent add " + parent);
         for (String p : perms) l.add("lp group " + g + " permission set " + p + " true");
     }
-    static List<String> deliveries() { List<String> l = new ArrayList<>(); for (String g : List.of("vip", "vipplus", "mvp", "mvpplus")) l.add("lp user {player} parent add " + g); return l; }
+    static List<String> deliveries() { List<String> l = new ArrayList<>(); for (String g : List.of("vip", "vip+", "mvp", "mvp+")) l.add("lp user {player} parent add " + g); return l; }
 
     /** Leaves only pets and particle trails on in UltraCosmetics. Everything else in the file stays as it is. */
     static String cosmetics(String text) {

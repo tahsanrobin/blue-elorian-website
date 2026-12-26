@@ -10,6 +10,9 @@ export function plain() { // for players without skin data
   f('#d9a887', 8, 8, 8, 8); f('#2b4668', 8, 8, 8, 2); f('#2b4668', 8, 10, 1, 1); f('#2b4668', 15, 10, 1, 1); f('#fff', 9, 12, 2, 1); f('#fff', 13, 12, 2, 1); f('#2f6fae', 10, 12, 1, 1); f('#2f6fae', 13, 12, 1, 1); f('#b98468', 11, 14, 2, 1);
   f('#2f6fae', 20, 20, 8, 12); f('#8fd8ff', 23, 20, 2, 12); for (const [x, y] of [[44, 20], [36, 52]]) { f('#2f6fae', x, y, 4, 5); f('#d9a887', x, y + 5, 4, 7); } for (const [x, y] of [[4, 20], [20, 52]]) { f('#1c2f50', x, y, 4, 9); f('#5b6b85', x, y + 9, 4, 3); } return c;
 }
+export function slimOf(s) { // skins with thin arms leave this spot empty
+  if (s.height !== s.width) return false; const c = document.createElement('canvas'); c.width = c.height = 1; const g = c.getContext('2d'), u = s.width / 64; g.drawImage(s, 54 * u, 24 * u, 1, 1, 0, 0, 1, 1); return g.getImageData(0, 0, 1, 1).data[3] === 0;
+}
 export function body(g, s, slim, x, y, k) { // front view, k pixels for each skin pixel
   const old = s.height === 32, a = slim ? 3 : 4, u = s.width / 64, P = (sx, sy, w, h, dx, dy, o = 0, flip) => { const R = Math.round, X = R(x + (dx - o) * k), Y = R(y + (dy - o) * k), W = R(x + (dx + w + o) * k) - X, H = R(y + (dy + h + o) * k) - Y; g.save(); if (flip) { g.translate(2 * x + (2 * dx + w) * k, 0); g.scale(-1, 1); } g.drawImage(s, sx * u, sy * u, w * u, h * u, X, Y, W, H); g.restore(); };
   g.imageSmoothingEnabled = false;
@@ -24,7 +27,7 @@ export async function drawCard(cv, p, ip) {
   let q = g.createLinearGradient(0, 0, W, 0); q.addColorStop(0, '#07132633'); q.addColorStop(.42, '#071326cc'); q.addColorStop(1, '#071326f2'); g.fillStyle = q; g.fillRect(0, 0, W, H);
   q = g.createLinearGradient(0, H - 260, 0, H); q.addColorStop(0, '#07132600'); q.addColorStop(1, '#071326'); g.fillStyle = q; g.fillRect(0, H - 260, W, 260);
   q = g.createRadialGradient(236, 480, 40, 236, 480, 380); q.addColorStop(0, col + '66'); q.addColorStop(1, col + '00'); g.fillStyle = q; g.fillRect(0, 60, 640, 860);
-  g.save(); g.shadowColor = '#000b'; g.shadowBlur = 0; g.fillStyle = '#0006'; g.beginPath(); g.ellipse(236, 884, 150, 22, 0, 0, 7); g.fill(); g.restore(); body(g, skin || plain(), !!skin && p.slim, 236 - 8 * 22, 176, 22);
+  g.save(); g.shadowColor = '#000b'; g.shadowBlur = 0; g.fillStyle = '#0006'; g.beginPath(); g.ellipse(236, 884, 150, 22, 0, 0, 7); g.fill(); g.restore(); body(g, skin || plain(), !!skin && slimOf(skin), 236 - 8 * 22, 176, 22);
   const x = 474, fit = (t, w, size, f) => { do g.font = `${f[0]} ${size}px ${f[1]}`; while (g.measureText(t).width > w && (size -= 2) > 20); }; g.textBaseline = 'alphabetic';
   g.fillStyle = '#fff'; fit(p.n, W - x - 56, 68, ['800', 'Unbounded']); g.fillText(p.n, x, 236);
   const name = rank; g.font = '700 32px ' + font; const w = g.measureText(name).width + 44; g.fillStyle = col; g.beginPath(); g.roundRect(x, 268, w, 56, 12); g.fill(); g.fillStyle = '#071326'; g.fillText(name, x + 22, 307);
