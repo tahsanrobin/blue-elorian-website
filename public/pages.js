@@ -22,7 +22,7 @@ export const PAGES = {
   hunt:['Treasure hunt | Blue Elorian SMP','Follow the clues in the world, answer here and win.'],
   lore:['Lore archive | Blue Elorian SMP','Old stories of Elorian. Read well, some of them hide a clue.'],
   projects:['World projects | Blue Elorian SMP','Big builds that everyone makes together.'],
-  tools:['Player tools | Blue Elorian SMP','Count blocks, plan recipes and find the cheapest enchanting order.'],
+  tools:['Player tools | Blue Elorian SMP','Plan your build in 3D, count every block, and find the cheapest enchanting order.'],
   market:['Player market | Blue Elorian SMP','Trade with other players. The server keeps the item and the money until both are safe.'],
   wanted:['Wanted board | Blue Elorian SMP','Win a fair fight against a wanted player and the server pays you.'],
   account:['My account | Blue Elorian SMP','Sign in with a code from the game and see your orders, tickets and missions in one place.'],

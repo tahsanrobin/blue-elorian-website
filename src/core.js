@@ -1,7 +1,7 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // 
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
-import {ask, facts, DAILY_MAX} from './ai.js';
+import {ask, facts, pickBuild, DAILY_MAX} from './ai.js';
 import {realm} from './realm.js';
 import {market, takeMarket, suspicious} from './market.js';
 import {GIFTS, NEED, BACKS, FRAMES, gift, war, look, rankLevel} from '../public/extras.js';
@@ -98,6 +98,10 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
     await limit('ai', 12, 10); await limit('aiday', 50, 1440); need(await store.hit(`ai:all:${Math.floor(now / 864e5)}`, now + 2 * 864e5) <= DAILY_MAX, 'Elorian AI has answered enough for today. It is back tomorrow. Until then, use the Support page.', 429);
     const s = await shop(), [rules, faq, team, news, events, b, w, live] = await Promise.all([store.get('page', 'rules'), store.get('page', 'faq'), store.get('page', 'team'), store.list('news', 3), store.list('event', 10), boards(), store.get('world', 'live'), S.javaIp && status ? status(S.javaIp) : null]);
     const a = await ask(ai, facts({S, items:s.items.filter(i => !i.off).map(i => waits(i) ? {...i, soon:true} : i), perks:s.perks, rules, faq, team, news, events:events.filter(e => e.start > now), boards:b, live, now, v:w?.v || 0, notes:(await store.get('page', 'ai'))?.text || ''}), h, q); need(a, 'Elorian AI could not answer right now. Please try again in a minute.', 503); return {body:{a}};
+  }
+  if (at === 'POST ai/build') { // the build planner did not understand the text by itself. Uses the same daily allowance as the chat
+    const none = 'I do not know this building yet. Choose a design that is near to it, or draw your own plan.'; need(S.aiChat !== 'off' && ai, none, 503); const q = text(body.q, 160); need(q.length >= 2, 'Write what you want to build first.');
+    await limit('ai', 12, 10); await limit('aiday', 50, 1440); need(await store.hit(`ai:all:${Math.floor(now / 864e5)}`, now + 2 * 864e5) <= DAILY_MAX, none, 429); const r = await pickBuild(ai, q); need(r, none, 503); return {body:r};
   }
   if (at === 'POST quote') {
     await limit('quote', 200, 10); const c = await getCoupon(body.coupon);
