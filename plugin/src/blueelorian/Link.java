@@ -29,21 +29,22 @@ public final class Link extends JavaPlugin implements Listener {
     List<String> bosses = new ArrayList<>();
     JsonObject waiting;                              // a message that has not arrived yet, sent again with the same id
     final Deque<OfflinePlayer> past = new ArrayDeque<>(); // everyone who played before, sent a few at a time so nothing lags
-    boolean listed; boolean busy; String state = "not connected yet"; String lastProblem = ""; String teamState = "BetterTeams not found";
+    boolean listed; boolean busy; String state = "not connected yet"; String lastProblem = ""; String teamState = "no team plugin found"; Sea sea;
 
     @Override public void onEnable() {
         saveDefaultConfig();
         dataFile = new File(getDataFolder(), "data.yml"); data = YamlConfiguration.loadConfiguration(dataFile);
         votes = data.getInt("votes"); mobs = data.getInt("mobs"); blocks = data.getInt("blocks"); minutes = data.getInt("minutes");
         getServer().getPluginManager().registerEvents(this, this); hookVotes();
+        if (getConfig().getInt("hide-passwords", 1) != 0) try { Hide.begin(); } catch (RuntimeException | LinkageError e) { getLogger().warning("Login passwords could not be hidden from the console: " + e); }
         getServer().getScheduler().runTaskTimer(this, this::tick, 100L, 600L); // every 30 seconds
         if (key().isEmpty()) getLogger().info("Not connected. Make a key on the website, then type: belink key YOUR_KEY");
     }
-    @Override public void onDisable() { giveBack(); save(); }
+    @Override public void onDisable() { giveBack(); save(); try { Hide.finish(); } catch (RuntimeException | LinkageError ignored) { /* the server is stopping */ } }
 
     String key() { return String.valueOf(getConfig().getString("key", "")).trim(); }
     void save() {
-        data.set("votes", votes); data.set("mobs", mobs); data.set("blocks", blocks); data.set("minutes", minutes);
+        data.set("votes", votes); data.set("mobs", mobs); data.set("blocks", blocks); data.set("minutes", minutes); if (sea != null) data.set("roster", sea.save());
         try { data.save(dataFile); } catch (IOException e) { getLogger().warning("Could not save data.yml: " + e.getMessage()); }
     }
     /** Puts the counts of an unsent message back, so nothing is lost when the server stops. */
@@ -132,6 +133,16 @@ public final class Link extends JavaPlugin implements Listener {
             JsonArray r = new JsonArray(); for (JsonObject o : list.subList(0, Math.min(60, list.size()))) r.add(o); teamState = String.valueOf(list.size()); return r;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { if (!teamState.equals("could not be read")) getLogger().warning("BetterTeams could not be read: " + e); teamState = "could not be read"; return null; }
     }
+    /** Teams of the SeaTeams plugin, through PlaceholderAPI. Sent every 2 minutes. */
+    void seaTeams(JsonObject o) {
+        org.bukkit.plugin.PluginManager m = getServer().getPluginManager(); if (m.getPlugin("BetterTeams") != null || m.getPlugin("SeaTeams") == null) return;
+        org.bukkit.plugin.Plugin papi = m.getPlugin("PlaceholderAPI"); if (papi == null) { teamState = "SeaTeams needs PlaceholderAPI"; return; }
+        try {
+            if (sea == null) { java.lang.reflect.Method f = Class.forName("me.clip.placeholderapi.PlaceholderAPI", true, papi.getClass().getClassLoader()).getMethod("setPlaceholders", OfflinePlayer.class, String.class); sea = new Sea((p, t) -> { try { return (String) f.invoke(null, p, t); } catch (ReflectiveOperationException e) { return null; } }, data.getString("roster")); }
+            List<Player> on = new ArrayList<>(); for (Player p : getServer().getOnlinePlayers()) if (!hidden(p)) on.add(p); sea.step(on, () -> getServer().getOfflinePlayers());
+            if (beat % 4 != 2 && beat > 2) return; JsonArray t = sea.teams(); teamState = t.size() + " (SeaTeams)"; if (t.size() > 0 || sea.ready) { o.add("teams", t); o.addProperty("teamsReady", sea.ready); }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { if (!teamState.equals("could not be read")) getLogger().warning("SeaTeams could not be read: " + e); teamState = "could not be read"; }
+    }
     static String clean(Object s) { return s == null ? "" : String.valueOf(s).replaceAll("(?i)[\u00a7&](x|#[0-9a-f]{6}|[0-9a-fk-or])", ""); }
     /** Numbers for the missions on the website. */
     static void more(JsonObject o, OfflinePlayer p) {
@@ -177,7 +188,7 @@ public final class Link extends JavaPlugin implements Listener {
     JsonObject message() {
         World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
         JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
-        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 4); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
+        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 4); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } seaTeams(o); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
         for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if ((beat % 10 == 1 || !shown.contains(p.getName())) && players.size() < 40) { players.add(stats(p)); shown.add(p.getName()); } } // stats every 5 minutes
         for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
         if (!listed) { listed = true; int n = 0; for (OfflinePlayer p : getServer().getOfflinePlayers()) if (p.getName() != null && n++ < 3000) past.add(p); }

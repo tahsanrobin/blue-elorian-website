@@ -22,3 +22,7 @@ goal-commands: []
 # This is the highest amount for one mission. 0 turns rewards off.
 # Easiest way: type  belink max 300000  in the server console.
 mission-max-money: 300000
+
+# Keeps /login and /register passwords out of the console and the log files.
+# 1 = on, 0 = off.
+hide-passwords: 1
