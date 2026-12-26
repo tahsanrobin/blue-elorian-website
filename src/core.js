@@ -1,7 +1,7 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // 
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
-import {step, progress} from '../public/quests.js';
+import {step, progress, track, gains, months, reached, dayNo, monthOf} from '../public/quests.js';
 const LEVEL = {officer:1, admin:2, owner:3};
 export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','questDaily','questWeekly','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];
@@ -105,8 +105,10 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     return {body:pubOrder(o)};
   }
   // ---------- live world, bosses, community goal ----------
+  let queue = null; const tell = (id, t, n, v = 0, when = now) => { const x = {t, n, v, at:when}; return queue ? queue.push(['add', 'story', id, x, when]) : store.add('story', id, x, when); }; // the same thing is told only once
   const goalPub = g => g && {id:g.id, title:g.title, type:g.type, target:g.target, n:Math.min(g.n, g.target), xp:g.xp, reward:g.reward, doneAt:g.doneAt || 0};
-  const addGoal = async n => { const g = await store.get('world', 'goal'); if (!g || g.doneAt || !(n > 0)) return g; g.n += n; if (g.n >= g.target) { g.doneAt = now; if (S.newsHook && notify) await notify(S.newsHook, `**Community goal reached!** ${g.title}`); } await store.put('world', 'goal', g, now); return g; };
+  const addGoal = async n => { const g = await store.get('world', 'goal'); if (!g || g.doneAt || !(n > 0)) return g; g.n += n; if (g.n >= g.target) { g.doneAt = now; if (S.newsHook && notify) await notify(S.newsHook, `**Community goal reached!** ${g.title}`); } await store.put('world', 'goal', g, now); if (g.doneAt === now) await tell('goal:' + g.id, 'goal', '', g.title); return g; };
+  const teams = async () => (await store.get('world', 'teams'))?.list || [];
   const bossList = async () => (await store.get('world', 'bosses')) || [];
   if (at === 'POST server/push') {
     const l = await store.get('world', 'link'), key = /^Bearer (be_[0-9a-f]{48})$/.exec(auth)?.[1];
@@ -115,20 +117,31 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     const id = text(body.id, 40), last = await store.get('world', 'live'), bosses = await bossList(), ver = int(body.v, 99); let g;
     need(id, 'No id.');
     if (last?.id !== id) { // the same message can arrive twice when an answer got lost
+      queue = []; // everything is written in one go at the end: the free plan allows 50 database calls for one message
       const c = body.counts || {}; g = await store.get('world', 'goal'); if (g && g.type !== 'hand') g = await addGoal(int(c[g.type], 1e6));
-      for (const p of arr(body.players).slice(0, 60)) if (NAME.test(p?.n)) {
-        const pid = p.n.toLowerCase(), was = await store.get('player', pid) || {}, cash = typeof p.money === 'number' ? {money:int(p.money, 1e15)} : 'money' in was ? {money:was.money} : {};
-        if (p.off) { const seen = int(p.seen, now) || 1, next = was.at > seen ? {...was, ...cash} : {rank:'', level:0, skin:'', slim:false, ...was, n:p.n, play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), first:int(p.first, now), ...cash, ...more(p), at:seen}; if (JSON.stringify(next) !== JSON.stringify(was)) await store.put('player', pid, next, next.at); continue; } // unchanged = nothing written, the free plan counts every write
-        const fresh = {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...cash, first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, ...more(p), at:now}, {q, done} = step(was, fresh, now, ver); await store.put('player', pid, {...fresh, q}, now);
+      const list = arr(body.players).slice(0, 60).filter(p => NAME.test(p?.n)), known = Object.fromEntries((await store.many('player', [...new Set(list.map(p => p.n.toLowerCase()))])).map(p => [p.n.toLowerCase(), p])), save = (pid, v, at) => { known[pid] = v; queue.push(['put', 'player', pid, v, at]); };
+      for (const p of list) {
+        const pid = p.n.toLowerCase(), was = known[pid] || {}, cash = typeof p.money === 'number' ? {money:int(p.money, 1e15)} : 'money' in was ? {money:was.money} : {};
+        if (p.off) { const seen = int(p.seen, now) || 1, next = was.at > seen ? {...was, ...cash} : {rank:'', level:0, skin:'', slim:false, ...was, n:p.n, play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), first:int(p.first, now), ...cash, ...more(p), at:seen}; if (JSON.stringify(next) !== JSON.stringify(was)) save(pid, next, next.at); continue; } // unchanged = nothing written, the free plan counts every write
+        const fresh = {n:p.n, rank:text(p.rank, 24).replace(/[^\p{L}\p{N} _+-]/gu, ''), play:int(p.play, 1e8), kills:int(p.kills, 1e8), deaths:int(p.deaths, 1e8), mobs:int(p.mobs, 1e9), level:int(p.level, 1e6), ...cash, first:int(p.first, now), skin:/^[0-9a-f]{40,64}$/.test(p.skin) ? p.skin : '', slim:!!p.slim, ...more(p), at:now}, {q, done} = step(was, fresh, now, ver); save(pid, {...fresh, q, ...track(was, {...fresh, q}, now)}, now);
+        if (!was.n) { if (fresh.first && now - fresh.first < 864e5) await tell(`new:${pid}`, 'new', p.n); } else {
+          for (const [f, v] of reached(was, fresh)) await tell(`${f}:${pid}:${v}`, f, p.n, v);
+          if (was.rank && fresh.rank && was.rank !== fresh.rank && fresh.rank.toLowerCase() !== 'default') await tell(`rank:${pid}:${fresh.rank.toLowerCase()}`, 'rank', p.n, fresh.rank);
+          for (const m of done) if (m.kind === 'weekly') await tell(`${m.key}:${pid}`, 'weekly', p.n, m.title); if (done.some(m => m.kind === 'daily') && q.dd.length === 3) await tell(`day${q.d}:${pid}`, 'daily', p.n);
+        }
         for (const m of done) { // finished missions: history, and money that the plugin pays out
           const money = Number(S[m.kind === 'daily' ? 'questDaily' : 'questWeekly']) || 0; if (!(await store.add('quest:' + pid, m.key, {title:m.title, kind:m.kind, money, paid:false, at:now}, now))) continue;
           if (money) await store.put('pay', `${pid}:${m.key}`, {id:`${pid}:${m.key}`, n:p.n, title:m.title, money}, now);
         }
       }
-      for (const k of arr(body.paid).slice(0, 60)) { const x = text(k, 80), y = await store.get('pay', x); if (y) { await store.del('pay', x); const c = x.indexOf(':'), h = await store.get('quest:' + x.slice(0, c), x.slice(c + 1)); if (h) await store.put('quest:' + x.slice(0, c), x.slice(c + 1), {...h, paid:true}, h.at); } }
-      if (now - ((await store.get('boards', 'auto'))?.at || 0) > 12e5) { /* every 20 minutes: this reads all players, and the free plan counts every read */ const top = async (f, by = 1) => (await store.top(f, 10)).map(p => ({n:p.n, v:Math.floor((p[f] || 0) / by)})).filter(x => x.v > 0); await store.put('boards', 'auto', {money:await top('money'), kills:await top('kills'), playtime:await top('play', 60), at:now}, now); }
-      for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; await store.put('kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t); }
-      await store.put('world', 'live', {id, v:ver, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now);
+      for (const k of arr(body.paid).slice(0, 8)) { const x = text(k, 80), y = await store.get('pay', x); if (y) { await store.del('pay', x); const c = x.indexOf(':'), h = await store.get('quest:' + x.slice(0, c), x.slice(c + 1)); if (h) await store.put('quest:' + x.slice(0, c), x.slice(c + 1), {...h, paid:true}, h.at); } }
+      if (Array.isArray(body.teams)) {
+        const plain = (v, n) => text(v, 60).replace(/[^\p{L}\p{N} _.!&+'-]/gu, '').trim().slice(0, n), old = await store.get('world', 'teams'), list = body.teams.slice(0, 60).filter(t => t && /^[0-9a-f]{12}$/.test(t.id) && plain(t.name, 24)).map(t => ({id:t.id, name:plain(t.name, 24), tag:plain(t.tag, 12), color:/^#[0-9a-f]{6}$/.test(t.color) ? t.color : '', score:int(t.score, 1e9), level:int(t.level, 1e4), money:int(t.money, 1e15), members:arr(t.members).filter(m => NAME.test(m?.n)).slice(0, 40).map(m => ({n:m.n, r:['OWNER','ADMIN'].includes(m.r) ? m.r : ''}))}));
+        if (JSON.stringify(old?.list) !== JSON.stringify(list)) await store.put('world', 'teams', {list, at:now}, now); if (old) for (const t of list) if (!old.list.some(o => o.id === t.id)) await tell(`team:${t.id}`, 'team', t.name, t.id);
+      }
+      for (const k of arr(body.kills).slice(0, 20)) if (NAME.test(k?.by) && bosses.some(b => b.name === k.boss)) { const t = int(k.at, now) || now; queue.push(['put', 'kill', `${t}${rand(3)}`, {boss:k.boss, by:k.by, at:t}, t]); await tell(`boss:${t}:${k.by.toLowerCase()}`, 'boss', k.by, k.boss, t); }
+      queue.push(['put', 'world', 'live', {id, v:ver, at:now, time:int(body.time, 1e6) % 24000, storm:!!body.storm, thunder:!!body.thunder, names:arr(body.names).filter(n => NAME.test(n)).slice(0, 100)}, now]); await store.batch(queue); queue = null;
+      if (now - ((await store.get('boards', 'auto'))?.at || 0) > 12e5) { /* every 20 minutes: this reads all players, and the free plan counts every read */ const top = async (f, by = 1) => (await store.top(f, 10)).map(p => ({n:p.n, v:Math.floor((p[f] || 0) / by)})).filter(x => x.v > 0); const old = await store.get('boards', 'auto'), b = {money:await top('money'), kills:await top('kills'), playtime:await top('play', 60), at:now, lead:1}; await store.put('boards', 'auto', b, now); for (const f of ['money','kills','playtime']) if (b[f][0] && (!old?.lead || old[f]?.[0]?.n !== b[f][0].n)) await tell(`top:${f}:${b[f][0].n.toLowerCase()}:${dayNo(now)}`, 'top', b[f][0].n, f); }
     } else g = await store.get('world', 'goal');
     return {body:{pay:ver >= 3 ? await store.list('pay', 30) : [], bosses:bosses.map(b => b.name), reached:g?.doneAt && now - g.doneAt < 864e5 ? {id:g.id, title:g.title, xp:g.xp} : null}};
   }
@@ -139,7 +152,13 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
   }
   if (at === 'GET players') return {body:(await store.list('player', 24)).map(p => p.n)};
   const who = at.match(/^GET player\/(\.?[A-Za-z0-9_]{2,20})$/);
-  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, at:_seen, q:_q, ...o} = p; /* when somebody was last online stays private */ return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, top:await store.places(p)}}; }
+  if (who) { const p = await store.get('player', who[1].toLowerCase()); need(p, 'No card for this name yet. Join the server once, then look again after a few minutes.', 404); const {skin, at:_seen, q, days:_d, m:_m, rw:_r, ...o} = p; /* when somebody was last online stays private */ return {body:{...o, skin:!!skin, bosses:(await store.list('kill', 200)).filter(k => k.by === p.n).length, missions:q?.total || 0, days:gains(p, now), team:(({id, name, tag, color}) => ({id, name, tag, color}))((await teams()).find(t => t.members.some(m => m.n === p.n)) || {}), story:(await store.list('story', 150)).filter(s => s.n === p.n).slice(0, 6), top:await store.places(p)}}; }
+  if (at === 'GET story') return {body:await store.listIds('story', 40)};
+  if (at === 'GET teams') return {body:(await teams()).map(({members, ...t}) => ({...t, size:members.length}))};
+  const club = at.match(/^GET team\/([0-9a-f]{12})$/);
+  if (club) { const t = (await teams()).find(x => x.id === club[1]); need(t, 'This team does not exist any more.', 404); const l = Object.fromEntries((await store.many('player', t.members.map(m => m.n.toLowerCase()))).map(p => [p.n, p])); return {body:{...t, members:t.members.map(m => { const p = l[m.n] || {}; return {...m, rank:p.rank || '', play:p.play || 0, mobs:p.mobs || 0, kills:p.kills || 0}; })}}; }
+  const month = at.match(/^GET rewind\/(\.?[A-Za-z0-9_]{2,20})$/);
+  if (month) { const p = await store.get('player', month[1].toLowerCase()); need(p, 'No rewind for this name yet. Join the server once, then look again after a few minutes.', 404); const k = (await store.list('kill', 200)).filter(x => x.by === p.n); return {body:{n:p.n, rank:p.rank, skin:!!p.skin, slim:p.slim, months:months(p).map(m => ({...m, bosses:k.filter(x => monthOf(x.at) === m.k).length}))}}; }
 
   const miss = at.match(/^GET quests\/(\.?[A-Za-z0-9_]{2,20})$/);
   if (miss) {
@@ -359,6 +378,7 @@ async function route({method, path, body = {}, token, dev, auth = '', ip = ''}, 
     await setMail(x, e); if (x.by === 'mail') { x.by = ''; x.hash = ''; x.ver = (x.ver || 0) + 1; } await store.put('staff', x.name.toLowerCase(), x, x.made || now); await log(u, `Set the Gmail of ${x.name}`); return {body:{ok:true}};
   }
   if (at === 'POST staff/team/delete') { const u = await me(3), id = text(body.name, 20).toLowerCase(), x = await store.get('staff', id); need(x && x.role !== 'owner', 'The owner cannot be removed.'); await store.del('staff', id); if (x.email) await store.del('mail', x.email); await log(u, `Removed ${x.name}`); return {body:{ok:true}}; }
+  if (at === 'POST staff/story/delete') { const u = await me(2); await store.del('story', text(body.id, 80)); await log(u, 'Removed a line from the server story'); return {body:{ok:true}}; }
   if (at === 'POST staff/settings') {
     const u = await me(3), n = {...S};
     for (const k of [...SETTINGS, ...PRIVATE]) if (k in body) {

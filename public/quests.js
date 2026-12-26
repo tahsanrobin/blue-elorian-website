@@ -38,3 +38,26 @@ export function progress(p, now, v) {
   const q = p.q || {}, view = (list, b, d) => list.map(m => ({...m, have:d?.includes(m.id) ? m.need : Math.max(0, Math.min(m.need, (p[m.field] ?? 0) - (b?.[m.field] ?? p[m.field] ?? 0))), done:!!d?.includes(m.id)}));
   return {daily:view(daily(now, v), q.d === dayNo(now) ? q.db : null, q.d === dayNo(now) ? q.dd : null), weekly:view(weekly(now, v), q.w === weekNo(now) ? q.wb : null, q.w === weekNo(now) ? q.wd : null), total:q.total || 0};
 }
+
+// ---------- history of one player: a line for each day, and the numbers of the month ----------
+const HIST = ['play','mobs','kills','money'], MONTH = ['play','mobs','kills','deaths','fish','bred','walk','trades','enchants','money'];
+export const monthOf = t => new Date(t + BD).toISOString().slice(0, 7);
+const sum = (p, m) => ({k:m.k, from:m.from, days:m.days, best:m.best, ...Object.fromEntries(MONTH.filter(f => p[f] !== undefined && m.b[f] !== undefined).map(f => [f, f === 'money' ? p[f] - m.b[f] : Math.max(0, p[f] - m.b[f])])), missions:Math.max(0, (p.q?.total || 0) - (m.b.missions || 0))});
+/** Adds today to the history. was: the stored player, p: the new numbers with the new mission counters in p.q. It is saved together with the player, so it costs no extra write. */
+export function track(was, p, now) {
+  const d = dayNo(now), row = x => HIST.map(f => x[f] || 0), base = was.n ? was : p, k = monthOf(now);
+  const days = was.days?.length ? was.days.map(x => [...x]) : [[d - 1, ...row(base)]]; if (days.at(-1)[0] === d) days[days.length - 1] = [d, ...row(p)]; else days.push([d, ...row(p)]);
+  let m = was.m && {...was.m, b:{...was.m.b}}, rw = was.rw; if (m?.k !== k) { if (m) rw = sum(was, m); m = {k, from:now, b:{missions:was.q?.total || 0}, days:0, last:0, best:[0, 0]}; for (const f of MONTH) if ((base[f] ?? p[f]) !== undefined) m.b[f] = base[f] ?? p[f]; }
+  for (const f of MONTH) if (p[f] !== undefined) m.b[f] ??= p[f];
+  const today = Math.min(1440, p.play - (days.at(-2)?.[1] ?? p.play)); if (today > 0) { if (m.last !== d) { m.last = d; m.days++; } if (today >= m.best[1]) m.best = [d, today]; }
+  return {days:days.slice(-31), m, ...(rw ? {rw} : {})};
+}
+/** What each of the last n days brought: [day number, minutes, mobs, player kills, money]. */
+export function gains(p, now, n = 14) {
+  const l = p.days || [], d = dayNo(now), o = []; for (let i = n - 1; i >= 0; i--) { const x = l.findIndex(y => y[0] === d - i), a = l[x], b = l[x - 1]; o.push([d - i, ...HIST.map((f, j) => a && b ? f === 'money' ? a[j + 1] - b[j + 1] : Math.min(f === 'play' ? 1440 : 1e9, Math.max(0, a[j + 1] - b[j + 1])) : 0)]); } return o;
+}
+export const months = p => [p.m && sum(p, p.m), p.rw].filter(Boolean);
+export const dayDate = d => (d + .5) * DAY - BD;
+// The story: numbers that are worth telling. Each one is told once for each player.
+export const MILES = {play:[600,1440,3000,6000,12000,30000,60000], mobs:[100,500,1000,2500,5000,10000,25000,50000,100000], kills:[10,25,50,100,250,500,1000], money:[1e5,5e5,1e6,5e6,1e7,5e7,1e8,1e9]};
+export const reached = (was, p) => Object.entries(MILES).map(([f, l]) => [f, l.findLast(t => (was[f] ?? Infinity) < t && p[f] >= t)]).filter(x => x[1]);

@@ -16,6 +16,8 @@ const store = db => ({
   async del(k, id) { await db.prepare('DELETE FROM docs WHERE kind=? AND id=?').bind(k, id).run(); },
   async list(k, n) { return (await db.prepare('SELECT data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => JSON.parse(r.data)); },
   async listIds(k, n) { return (await db.prepare('SELECT id, data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => ({...JSON.parse(r.data), id:r.id})); },
+  async batch(l) { await db.batch(l.map(([op, k, id, v, at]) => db.prepare(`INSERT INTO docs VALUES (?,?,?,?) ON CONFLICT ${op === 'add' ? 'DO NOTHING' : '(kind,id) DO UPDATE SET data=excluded.data, at=excluded.at'}`).bind(k, id, JSON.stringify(v), at))); },
+  async many(k, ids) { return ids.length ? (await db.prepare(`SELECT data FROM docs WHERE kind=? AND id IN (${ids.map(() => '?').join()})`).bind(k, ...ids).all()).results.map(r => JSON.parse(r.data)) : []; },
   async find(k, q, n) { // names that start with q; Bedrock names have a dot in front
     const end = q.slice(0, -1) + String.fromCharCode(q.charCodeAt(q.length - 1) + 1); return (await db.prepare('SELECT data FROM docs WHERE kind=?1 AND ((id>=?2 AND id<?3) OR (id>=?4 AND id<?5)) LIMIT ?6').bind(k, q, end, '.' + q, '.' + end, n).all()).results.map(r => JSON.parse(r.data));
   },
@@ -71,7 +73,7 @@ async function skinFile(db, name) { // the skin file of a player, drawn on the p
 }
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 async function page(env, url, p) { // same page file, with the right title and description for each address
-  const r = await env.ASSETS.fetch(new Request(url.origin + '/')), who = p === 'player' ? (url.searchParams.get('p') || '').match(/^\.?[A-Za-z0-9_]{2,20}$/)?.[0] : '', [title, desc] = who ? [`${who} | Blue Elorian SMP`, `Player card of ${who}: rank, playtime, kills and more on Blue Elorian SMP.`] : PAGES[p], link = url.origin + href(p) + (who ? '?p=' + who : '');
+  const r = await env.ASSETS.fetch(new Request(url.origin + '/')), who = p === 'player' || p === 'rewind' ? (url.searchParams.get('p') || '').match(/^\.?[A-Za-z0-9_]{2,20}$/)?.[0] : '', [title, desc] = who ? [`${who}${p === 'rewind' ? ', Elorian Rewind' : ''} | Blue Elorian SMP`, p === 'rewind' ? `The month of ${who} on Blue Elorian SMP.` : `Player card of ${who}: rank, playtime, kills and more on Blue Elorian SMP.`] : PAGES[p], link = url.origin + href(p) + (who ? '?p=' + who : '');
   const faq = p === 'faq' ? await setup(env.DB).then(() => store(env.DB).get('page', 'faq')).catch(() => null) || FAQ : null, ld = p === 'home' ? {'@context':'https://schema.org', '@graph':[{'@type':'WebSite', name:'Blue Elorian SMP', url:link}, {'@type':'Organization', name:'Blue Elorian SMP', url:link, logo:url.origin + '/icon-512.png'}]} : faq ? {'@context':'https://schema.org', '@type':'FAQPage', mainEntity:faq.map(f => ({'@type':'Question', name:f[0], acceptedAnswer:{'@type':'Answer', text:f[1]}}))} : null; // search engines read this
   const set = v => ({element(e) { e.setAttribute('content', v); }});
   const out = new HTMLRewriter().on('title', {element(e) { e.setInnerContent(title); }}).on('meta[name=description]', set(desc)).on('meta[property="og:title"]', set(title)).on('meta[property="og:description"]', set(desc)).on('meta[property="og:url"]', set(link)).on('meta[property="og:image"]', set(url.origin + '/bg/night.jpg')).on('link[rel=canonical]', {element(e) { e.setAttribute('href', link); }})
@@ -100,7 +102,7 @@ export default {
       if (request.method === 'POST') {
         if (!(request.headers.get('content-type') || '').startsWith('application/json')) return reply(415, {error:'Send JSON.'});
         const origin = request.headers.get('origin'); if (origin && origin !== url.origin) return reply(403, {error:'Wrong site.'});
-        const t = await request.text(); if (t.length > (url.pathname === '/api/server/push' ? 40000 : ['/api/staff/photo', '/api/contest/entry'].includes(url.pathname) ? 720000 : 20000)) return reply(413, {error:'Too long.'});
+        const t = await request.text(); if (t.length > (url.pathname === '/api/server/push' ? 120000 : ['/api/staff/photo', '/api/contest/entry'].includes(url.pathname) ? 720000 : 20000)) return reply(413, {error:'Too long.'});
         try { body = JSON.parse(t); } catch { return reply(400, {error:'Bad JSON.'}); }
         if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, {error:'Bad JSON.'});
       } else if (request.method !== 'GET') return reply(405, {error:'Not allowed.'});

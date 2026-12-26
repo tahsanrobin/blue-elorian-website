@@ -1,12 +1,15 @@
 // Draws the player card: skin, rank and stats on one picture that can be shared.
-const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; });
-const COLORS = {frost:'#8fd8ff', lunar:'#c9b8ff', eclipse:'#ffb27a', elorian:'#6ff0ff', owner:'#ffd27a', admin:'#ff9c8c', officer:'#8ff0b4'};
-function plain() { // for players without skin data
+export const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; });
+const COLORS = {frost:'#8fd8ff', glacier:'#6fb6ff', lunar:'#c9b8ff', eclipse:'#ffb27a', elorian:'#6ff0ff', owner:'#ffd27a', admin:'#ff9c8c', officer:'#8ff0b4'};
+const MORE = ['#8ff0b4','#ffd27a','#ff9cc4','#c9b8ff','#8fd8ff','#ffb27a','#9ff0e4'];
+export const rankName = r => r && r.toLowerCase() !== 'default' ? r[0].toUpperCase() + r.slice(1) : 'Player';
+export const rankColor = r => { const n = String(r || '').toLowerCase(); return COLORS[n] || (!n || n === 'default' || n === 'player' ? '#8fd8ff' : MORE[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % MORE.length]); };
+export function plain() { // for players without skin data
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), f = (a, ...r) => { g.fillStyle = a; g.fillRect(...r); };
   f('#d9a887', 8, 8, 8, 8); f('#2b4668', 8, 8, 8, 2); f('#2b4668', 8, 10, 1, 1); f('#2b4668', 15, 10, 1, 1); f('#fff', 9, 12, 2, 1); f('#fff', 13, 12, 2, 1); f('#2f6fae', 10, 12, 1, 1); f('#2f6fae', 13, 12, 1, 1); f('#b98468', 11, 14, 2, 1);
   f('#2f6fae', 20, 20, 8, 12); f('#8fd8ff', 23, 20, 2, 12); for (const [x, y] of [[44, 20], [36, 52]]) { f('#2f6fae', x, y, 4, 5); f('#d9a887', x, y + 5, 4, 7); } for (const [x, y] of [[4, 20], [20, 52]]) { f('#1c2f50', x, y, 4, 9); f('#5b6b85', x, y + 9, 4, 3); } return c;
 }
-function body(g, s, slim, x, y, k) { // front view, k pixels for each skin pixel
+export function body(g, s, slim, x, y, k) { // front view, k pixels for each skin pixel
   const old = s.height === 32, a = slim ? 3 : 4, u = s.width / 64, P = (sx, sy, w, h, dx, dy, o = 0, flip) => { const R = Math.round, X = R(x + (dx - o) * k), Y = R(y + (dy - o) * k), W = R(x + (dx + w + o) * k) - X, H = R(y + (dy + h + o) * k) - Y; g.save(); if (flip) { g.translate(2 * x + (2 * dx + w) * k, 0); g.scale(-1, 1); } g.drawImage(s, sx * u, sy * u, w * u, h * u, X, Y, W, H); g.restore(); };
   g.imageSmoothingEnabled = false;
   P(4, 20, 4, 12, 4, 20); old ? P(4, 20, 4, 12, 8, 20, 0, 1) : P(20, 52, 4, 12, 8, 20); P(20, 20, 8, 12, 4, 8); P(44, 20, a, 12, 4 - a, 8); old ? P(44, 20, 4, 12, 12, 8, 0, 1) : P(36, 52, a, 12, 12, 8);
@@ -15,7 +18,7 @@ function body(g, s, slim, x, y, k) { // front view, k pixels for each skin pixel
 }
 export async function drawCard(cv, p, ip) {
   const W = cv.width = 1080, H = cv.height = 1080, g = cv.getContext('2d'), [bg, skin] = await Promise.all([load('/bg/night.jpg'), p.skin ? load('/api/body/' + p.n) : null, document.fonts.load('800 80px Unbounded'), document.fonts.load('700 40px Figtree')]);
-  const rank = p.rank && p.rank.toLowerCase() !== 'default' ? p.rank : 'Player', col = COLORS[rank.toLowerCase()] || '#8fd8ff', font = getComputedStyle(document.body).fontFamily;
+  const rank = p.rank && p.rank.toLowerCase() !== 'default' ? p.rank : 'Player', col = rankColor(rank), font = getComputedStyle(document.body).fontFamily;
   g.fillStyle = '#071326'; g.fillRect(0, 0, W, H); if (bg) { const k = Math.max(W / bg.width, H / bg.height); g.drawImage(bg, (W - bg.width * k) * .85, 0, bg.width * k, bg.height * k); }
   let q = g.createLinearGradient(0, 0, W, 0); q.addColorStop(0, '#07132633'); q.addColorStop(.42, '#071326cc'); q.addColorStop(1, '#071326f2'); g.fillStyle = q; g.fillRect(0, 0, W, H);
   q = g.createLinearGradient(0, H - 260, 0, H); q.addColorStop(0, '#07132600'); q.addColorStop(1, '#071326'); g.fillStyle = q; g.fillRect(0, H - 260, W, 260);

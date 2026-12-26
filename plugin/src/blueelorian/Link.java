@@ -29,7 +29,7 @@ public final class Link extends JavaPlugin implements Listener {
     List<String> bosses = new ArrayList<>();
     JsonObject waiting;                              // a message that has not arrived yet, sent again with the same id
     final Deque<OfflinePlayer> past = new ArrayDeque<>(); // everyone who played before, sent a few at a time so nothing lags
-    boolean listed; boolean busy; String state = "not connected yet"; String lastProblem = "";
+    boolean listed; boolean busy; String state = "not connected yet"; String lastProblem = ""; String teamState = "BetterTeams not found";
 
     @Override public void onEnable() {
         saveDefaultConfig();
@@ -112,6 +112,27 @@ public final class Link extends JavaPlugin implements Listener {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { /* the card has no money then */ }
         return null;
     }
+    static final String[] HEX = {"#5b6f9e","#5b7fff","#3fbf5f","#3fbfbf","#e05555","#c65fd6","#ffb02e","#c0c8d4","#8593a8","#7b8cff","#55ff7f","#55ffff","#ff7070","#ff7fe0","#ffff70","#ffffff"}; // &0 to &f, light enough to read on the website
+    /** Teams of the BetterTeams plugin, or null without it. Sent every 10 minutes. */
+    JsonArray teams() {
+        org.bukkit.plugin.Plugin bt = getServer().getPluginManager().getPlugin("BetterTeams"); if (bt == null) return null;
+        try {
+            ClassLoader l = bt.getClass().getClassLoader(); Class<?> T = Class.forName("com.booksaw.betterTeams.Team", true, l), M = Class.forName("com.booksaw.betterTeams.team.TeamManager", true, l), P = Class.forName("com.booksaw.betterTeams.TeamPlayer", true, l);
+            Map<?, ?> all = (Map<?, ?>) M.getMethod("getLoadedTeamListClone").invoke(T.getMethod("getTeamManager").invoke(null)); List<JsonObject> list = new ArrayList<>();
+            for (Object t : all.values()) {
+                JsonObject o = new JsonObject(); JsonArray m = new JsonArray(); o.addProperty("id", String.valueOf(T.getMethod("getID").invoke(t)).replace("-", "").substring(0, 12)); o.addProperty("name", clean(T.getMethod("getName").invoke(t))); o.addProperty("tag", clean(T.getMethod("getOriginalTag").invoke(t)));
+                String c = String.valueOf(T.getMethod("getColor").invoke(t)); int k = c.length() == 2 ? "0123456789abcdef".indexOf(c.charAt(1)) : -1; if (k >= 0) o.addProperty("color", HEX[k]);
+                o.addProperty("score", (Number) T.getMethod("getScore").invoke(t)); o.addProperty("level", (Number) T.getMethod("getLevel").invoke(t)); double cash = ((Number) T.getMethod("getMoney").invoke(t)).doubleValue(); o.addProperty("money", Double.isFinite(cash) ? Math.floor(cash) : 0);
+                Object set = T.getMethod("getMembers").invoke(t); Map<String, JsonObject> sorted = new TreeMap<>(); // owners first, then by name, so the list only changes when the team changes
+                for (Object p : (Iterable<?>) set.getClass().getMethod("getClone").invoke(set)) { String n = ((OfflinePlayer) P.getMethod("getPlayer").invoke(p)).getName(); if (n == null) continue; String r = String.valueOf(P.getMethod("getRank").invoke(p)); JsonObject x = new JsonObject(); x.addProperty("n", n); x.addProperty("r", r); sorted.put((r.equals("OWNER") ? "0" : r.equals("ADMIN") ? "1" : "2") + n.toLowerCase(Locale.ROOT), x); }
+                for (JsonObject x : sorted.values()) if (m.size() < 40) m.add(x);
+                o.add("members", m); list.add(o);
+            }
+            list.sort((a, b) -> b.get("score").getAsInt() != a.get("score").getAsInt() ? Integer.compare(b.get("score").getAsInt(), a.get("score").getAsInt()) : b.getAsJsonArray("members").size() != a.getAsJsonArray("members").size() ? b.getAsJsonArray("members").size() - a.getAsJsonArray("members").size() : a.get("id").getAsString().compareTo(b.get("id").getAsString()));
+            JsonArray r = new JsonArray(); for (JsonObject o : list.subList(0, Math.min(60, list.size()))) r.add(o); teamState = String.valueOf(list.size()); return r;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { if (!teamState.equals("could not be read")) getLogger().warning("BetterTeams could not be read: " + e); teamState = "could not be read"; return null; }
+    }
+    static String clean(Object s) { return s == null ? "" : String.valueOf(s).replaceAll("(?i)[\u00a7&](x|#[0-9a-f]{6}|[0-9a-fk-or])", ""); }
     /** Numbers for the missions on the website. */
     static void more(JsonObject o, OfflinePlayer p) {
         o.addProperty("fish", p.getStatistic(Statistic.FISH_CAUGHT)); o.addProperty("bred", p.getStatistic(Statistic.ANIMALS_BRED)); o.addProperty("trades", p.getStatistic(Statistic.TRADED_WITH_VILLAGER)); o.addProperty("enchants", p.getStatistic(Statistic.ITEM_ENCHANTED));
@@ -156,7 +177,7 @@ public final class Link extends JavaPlugin implements Listener {
     JsonObject message() {
         World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
         JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
-        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 3); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
+        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 4); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
         for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if ((beat % 10 == 1 || !shown.contains(p.getName())) && players.size() < 40) { players.add(stats(p)); shown.add(p.getName()); } } // stats every 5 minutes
         for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
         if (!listed) { listed = true; int n = 0; for (OfflinePlayer p : getServer().getOfflinePlayers()) if (p.getName() != null && n++ < 3000) past.add(p); }
@@ -172,7 +193,7 @@ public final class Link extends JavaPlugin implements Listener {
             try {
                 HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.3");
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.4");
                 try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
                 code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
             } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
@@ -204,7 +225,7 @@ public final class Link extends JavaPlugin implements Listener {
     @Override public boolean onCommand(CommandSender s, Command c, String label, String[] a) {
         if (!(s instanceof ConsoleCommandSender)) { s.sendMessage("Use this command in the server console."); return true; }
         if (a.length == 2 && a[0].equalsIgnoreCase("key")) { getConfig().set("key", a[1].trim()); saveConfig(); state = "key saved, connecting"; lastProblem = ""; s.sendMessage("Key saved. The website gets its first data within 30 seconds. Check with: belink status"); }
-        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay());
+        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay() + " | Teams: " + teamState);
         else if (a.length == 2 && a[0].equalsIgnoreCase("max") && a[1].matches("\\d{1,6}") && Integer.parseInt(a[1]) <= TOP_PAY) { getConfig().set("mission-max-money", Integer.parseInt(a[1])); saveConfig(); data.set("max-chosen", true); save(); s.sendMessage("Highest mission reward is now " + maxPay() + "."); }
         else if (a.length == 1 && a[0].equalsIgnoreCase("vote")) { votes++; s.sendMessage("One vote counted."); } // for vote plugins that run console commands
         else return false;
