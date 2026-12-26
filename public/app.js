@@ -5,7 +5,7 @@ import {startScene, shotFor} from './scene.js';
 import {daily, weekly, dayEnd, weekEnd, BADGES, RACE, monthEnd} from './quests.js';
 import {watch, setLang, lang} from './lang.js';
 // ---------- state ----------
-const base = () => ITEMS.map(({cmd, ...i}) => i);
+const base = () => ITEMS.filter(i => !i.off).map(({cmd, ...i}) => i);
 let conf = {items:base(), perks:[], rules:null, faq:null, team:null, settings:{}, recent:[], news:[], events:[], photos:[], boards:{}}, live = null, disc = null, cart = keep.get('cart', {}), cat = 'all', ed = 'java', method = '', coupon = '';
 const cleanCart = () => { for (const k of Object.keys(cart)) if (!conf.items.some(i => i.id === k)) delete cart[k]; saveCart(); };
 let mine = keep.get('orders', []), tickets = keep.get('tickets', []);
