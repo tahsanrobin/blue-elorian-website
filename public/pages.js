@@ -18,6 +18,7 @@ export const PAGES = {
   story:['Server story | Blue Elorian SMP','What is happening on the server right now: new leaders, big numbers, boss wins and new teams.'],
   teams:['Teams | Blue Elorian SMP','Every team on Blue Elorian SMP with its members, level and score.'],
   rewind:['Elorian Rewind | Blue Elorian SMP','Your month on Blue Elorian SMP on one card: hours, mobs, best day and your title.'],
+  account:['My account | Blue Elorian SMP','Sign in with a code from the game and see your orders, tickets and missions in one place.'],
   apply:['Join the staff | Blue Elorian SMP','Apply for the staff team of Blue Elorian SMP.'],
   rules:['Server rules | Blue Elorian SMP','Short and fair rules for everyone on the server.'],
   staff:['Staff team | Blue Elorian SMP','Meet the staff and apply to join the team.'],

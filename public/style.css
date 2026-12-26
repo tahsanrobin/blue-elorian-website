@@ -121,3 +121,6 @@ body.staffsite{background:#071326}.staffsite .page{padding-top:100px;min-height:
 #cardCv,#rCv{width:100%;display:block;border-radius:16px}#rCv{aspect-ratio:4/5}
 :root[data-theme=light] .graph button:not(.x){background:none}:root[data-theme=light] .graph .on:not(.x){background:#0b2a5214}:root[data-theme=light] .graph i{background:#6aa5d8}:root[data-theme=light] .graph i.max,:root[data-theme=light] .graph .on i{background:#07609f}
 @media(prefers-reduced-motion:reduce){.beat,.story .fresh{animation:none}}
+
+.code{font:700 24px Unbounded,monospace;letter-spacing:.2em;text-transform:uppercase}.how2{margin:14px 0 0;padding-left:22px;display:grid;gap:10px}#accLink{color:var(--ice)!important;font-weight:700!important;overflow:hidden;text-overflow:ellipsis}
+.pods{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));margin-top:14px}.pods a{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;padding:7px 0;border-top:1px solid var(--line)}.pods canvas{width:32px;height:32px;border-radius:5px;image-rendering:pixelated;background:#16355f;flex:none}.pods span{flex:1;overflow-wrap:anywhere}.pods .first canvas{width:48px;height:48px;outline:2px solid #ffd27a}.pods .first{font-weight:700}.pods .first b{color:var(--gold)}

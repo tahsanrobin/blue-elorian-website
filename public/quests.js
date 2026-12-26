@@ -42,6 +42,8 @@ export function progress(p, now, v) {
 // ---------- history of one player: a line for each day, and the numbers of the month ----------
 const HIST = ['play','mobs','kills','money'], MONTH = ['play','mobs','kills','deaths','fish','bred','walk','trades','enchants','money'];
 export const monthOf = t => new Date(t + BD).toISOString().slice(0, 7);
+export const monthEnd = t => { const [y, m] = monthOf(t).split('-').map(Number); return Date.UTC(y, m, 1) - BD; };
+export const RACE = [['play','Playtime'],['mobs','Mob kills'],['kills','Player kills'],['missions','Missions done']]; // monthly lists. Money is left out, because it can be handed from player to player
 const sum = (p, m) => ({k:m.k, from:m.from, days:m.days, best:m.best, ...Object.fromEntries(MONTH.filter(f => p[f] !== undefined && m.b[f] !== undefined).map(f => [f, f === 'money' ? p[f] - m.b[f] : Math.max(0, p[f] - m.b[f])])), missions:Math.max(0, (p.q?.total || 0) - (m.b.missions || 0))});
 /** Adds today to the history. was: the stored player, p: the new numbers with the new mission counters in p.q. It is saved together with the player, so it costs no extra write. */
 export function track(was, p, now) {

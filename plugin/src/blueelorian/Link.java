@@ -22,6 +22,10 @@ public final class Link extends JavaPlugin implements Listener {
     File dataFile; YamlConfiguration data;
     int votes, mobs, blocks, minutes, beat;          // counted since the last message that arrived
     final List<JsonObject> kills = new ArrayList<>();
+    final Map<String, String> codes = new LinkedHashMap<>(); final Map<String, Long> asked = new HashMap<>(); // sign-in codes for the website
+    final Map<String, JsonObject> given = new LinkedHashMap<>(); // orders that were delivered, told to the website
+    final Map<String, Integer> there = new HashMap<>();          // how many beats each player has been online
+    static final java.security.SecureRandom LUCK = new java.security.SecureRandom();
     static final int TOP_PAY = 300000;
     final Set<String> paid = new LinkedHashSet<>();  // mission rewards that were paid, told to the website
     final Set<String> shown = new HashSet<>();       // players whose stats were sent since they joined
@@ -172,6 +176,20 @@ public final class Link extends JavaPlugin implements Listener {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { getLogger().warning("A mission reward could not be paid: " + e); }
         return false;
     }
+    List<String> allowed() { return getConfig().getStringList("deliver-commands"); }
+    /** Gives paid orders. Only a command that this server's owner allowed with  belink allow  can run, so the website cannot make up its own. */
+    void give(JsonArray list) {
+        List<String> done = new ArrayList<>(data.getStringList("given"));
+        for (JsonElement e : list) {
+            JsonObject x = e.getAsJsonObject(), say = new JsonObject(); String id = x.get("id").getAsString(), n = x.get("n").getAsString(); say.addProperty("id", id); if (done.contains(id)) { given.put(id, say); continue; }
+            if (!n.matches("\\.?[A-Za-z0-9_]{2,20}")) continue; List<String> cmds = new ArrayList<>(); String bad = null; for (JsonElement c : x.getAsJsonArray("cmds")) { if (!allowed().contains(c.getAsString())) bad = c.getAsString(); cmds.add(c.getAsString()); }
+            if (bad != null) { say.addProperty("no", "Not allowed on the server: " + bad); given.put(id, say); continue; }
+            Player p = getServer().getPlayerExact(n); if (p == null || there.getOrDefault(n, 0) < 2) continue; // waits until the player is in the game and signed in
+            done.add(id); data.set("given", done.size() > 500 ? new ArrayList<>(done.subList(done.size() - 500, done.size())) : done); save(); // written down first, so nothing is given twice
+            for (String c : cmds) getServer().dispatchCommand(getServer().getConsoleSender(), c.replace("{player}", n));
+            p.sendMessage(ChatColor.AQUA + "Your order arrived: " + ChatColor.WHITE + x.get("what").getAsString().replace('\u00a7', ' ') + ChatColor.GOLD + " Thank you!"); getLogger().info("Order " + id + " given to " + n + "."); given.put(id, say);
+        }
+    }
     /** Numbers of a player who is not online now, so the top lists are complete. */
     JsonObject pastStats(OfflinePlayer p) {
         JsonObject o = new JsonObject(); o.addProperty("n", p.getName()); o.addProperty("off", true); o.addProperty("seen", p.getLastPlayed()); o.addProperty("first", p.getFirstPlayed());
@@ -181,6 +199,10 @@ public final class Link extends JavaPlugin implements Listener {
     boolean hidden(Player p) { return p.hasMetadata("vanished"); } // set by the common vanish plugins
     void tick() {
         minutes += beat % 2 == 0 ? getServer().getOnlinePlayers().size() : 0; beat++;
+        there.keySet().removeIf(n -> getServer().getPlayerExact(n) == null); for (Player p : getServer().getOnlinePlayers()) there.merge(p.getName(), 1, Integer::sum);
+        push();
+    }
+    void push() {
         if (busy || key().isEmpty()) return;
         if (waiting == null) waiting = message();
         send(waiting);
@@ -188,7 +210,7 @@ public final class Link extends JavaPlugin implements Listener {
     JsonObject message() {
         World w = getServer().getWorld(String.valueOf(getConfig().getString("world", ""))); if (w == null) w = getServer().getWorlds().get(0);
         JsonObject o = new JsonObject(), c = new JsonObject(); JsonArray names = new JsonArray(), players = new JsonArray(), k = new JsonArray();
-        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 4); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } seaTeams(o); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
+        o.addProperty("id", UUID.randomUUID().toString()); o.addProperty("v", 5); JsonArray cs = new JsonArray(); codes.forEach((n, z) -> { JsonObject x = new JsonObject(); x.addProperty("n", n); x.addProperty("code", z); cs.add(x); }); codes.clear(); o.add("codes", cs); JsonArray gv = new JsonArray(), al = new JsonArray(); for (JsonObject g : given.values()) if (gv.size() < 6) gv.add(g); for (JsonElement x : gv) given.remove(x.getAsJsonObject().get("id").getAsString()); o.add("given", gv); for (String x : allowed()) al.add(x); o.add("allowed", al); if (beat % 20 == 1) { JsonArray t = teams(); if (t != null) o.add("teams", t); } seaTeams(o); JsonArray pd = new JsonArray(); for (String i : paid) pd.add(i); paid.clear(); o.add("paid", pd); o.addProperty("time", w.getTime()); o.addProperty("storm", w.hasStorm()); o.addProperty("thunder", w.isThundering());
         for (Player p : getServer().getOnlinePlayers()) { if (hidden(p)) continue; if (names.size() < 100) names.add(p.getName()); if ((beat % 10 == 1 || !shown.contains(p.getName())) && players.size() < 40) { players.add(stats(p)); shown.add(p.getName()); } } // stats every 5 minutes
         for (JsonObject s : left.values()) if (players.size() < 60) players.add(s); left.clear();
         if (!listed) { listed = true; int n = 0; for (OfflinePlayer p : getServer().getOfflinePlayers()) if (p.getName() != null && n++ < 3000) past.add(p); }
@@ -204,7 +226,7 @@ public final class Link extends JavaPlugin implements Listener {
             try {
                 HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.4");
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.6");
                 try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
                 code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
             } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
@@ -224,7 +246,8 @@ public final class Link extends JavaPlugin implements Listener {
     }
     void read(JsonObject r) {
         List<String> b = new ArrayList<>(); for (JsonElement e : r.getAsJsonArray("bosses")) b.add(e.getAsString()); bosses = b;
-        if (r.has("pay")) pay(r.getAsJsonArray("pay"));
+        if (r.has("pay")) pay(r.getAsJsonArray("pay")); if (r.has("give")) give(r.getAsJsonArray("give"));
+        if (!codes.isEmpty()) push(); // somebody asked for a code while the last message was on its way
         if (!r.has("reached") || r.get("reached").isJsonNull()) return; JsonObject g = r.getAsJsonObject("reached"); String id = g.get("id").getAsString();
         if (id.equals(data.getString("last-goal"))) return; data.set("last-goal", id);
         int m = Math.max(0, Math.min(1440, g.get("xp").getAsInt())); if (m > 0) data.set("xp-until", System.currentTimeMillis() + m * 60000L); save();
@@ -234,10 +257,23 @@ public final class Link extends JavaPlugin implements Listener {
     }
 
     @Override public boolean onCommand(CommandSender s, Command c, String label, String[] a) {
+        if (c != null && c.getName().equalsIgnoreCase("weblogin")) {
+            if (!(s instanceof Player p)) { s.sendMessage("Players use this command in the game."); return true; } if (key().isEmpty()) { p.sendMessage("The website is not connected yet."); return true; }
+            long t = System.currentTimeMillis(); if (t - asked.getOrDefault(p.getName(), 0L) < 20000) { p.sendMessage(ChatColor.GOLD + "Please wait 20 seconds and try again."); return true; } asked.put(p.getName(), t);
+            StringBuilder b = new StringBuilder(); while (b.length() < 6) b.append("ABCDEFGHJKMNPQRSTUVWXYZ23456789".charAt(LUCK.nextInt(31))); codes.put(p.getName(), b.toString()); push();
+            p.sendMessage(ChatColor.AQUA + "Your website code: " + ChatColor.GOLD + b); p.sendMessage(ChatColor.WHITE + "Open the website, Menu, My account. The code works for 10 minutes."); p.sendMessage(ChatColor.GOLD + "Never give this code to anyone. Staff will never ask for it."); return true;
+        }
         if (!(s instanceof ConsoleCommandSender)) { s.sendMessage("Use this command in the server console."); return true; }
         if (a.length == 2 && a[0].equalsIgnoreCase("key")) { getConfig().set("key", a[1].trim()); saveConfig(); state = "key saved, connecting"; lastProblem = ""; s.sendMessage("Key saved. The website gets its first data within 30 seconds. Check with: belink status"); }
-        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay() + " | Teams: " + teamState);
+        else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay() + " | Teams: " + teamState + " | Allowed deliveries: " + allowed().size());
         else if (a.length == 2 && a[0].equalsIgnoreCase("max") && a[1].matches("\\d{1,6}") && Integer.parseInt(a[1]) <= TOP_PAY) { getConfig().set("mission-max-money", Integer.parseInt(a[1])); saveConfig(); data.set("max-chosen", true); save(); s.sendMessage("Highest mission reward is now " + maxPay() + "."); }
+        else if (a.length > 2 && a[0].equalsIgnoreCase("allow")) {
+            String t = String.join(" ", Arrays.copyOfRange(a, 1, a.length)).trim(); if (t.startsWith("/")) t = t.substring(1); List<String> l = new ArrayList<>(allowed());
+            if (!t.contains("{player}") || t.toLowerCase(Locale.ROOT).matches("(minecraft:)?(op|deop|stop|ban|ban-ip|pardon|whitelist|belink|reload|execute|sudo) .*") || t.contains("*")) { s.sendMessage("This command cannot be allowed. It needs {player} and must give an item or a rank."); return true; }
+            if (!l.contains(t)) l.add(t); getConfig().set("deliver-commands", l); saveConfig(); s.sendMessage("Allowed for paid orders: " + t);
+        }
+        else if (a.length == 1 && a[0].equalsIgnoreCase("allowed")) { List<String> l = allowed(); s.sendMessage(l.isEmpty() ? "No command is allowed yet." : "Allowed for paid orders:"); for (int i = 0; i < l.size(); i++) s.sendMessage((i + 1) + ". " + l.get(i)); }
+        else if (a.length == 2 && a[0].equalsIgnoreCase("deny") && a[1].matches("\\d{1,3}")) { List<String> l = new ArrayList<>(allowed()); int i = Integer.parseInt(a[1]) - 1; if (i < 0 || i >= l.size()) { s.sendMessage("Look at the numbers with: belink allowed"); return true; } String t = l.remove(i); getConfig().set("deliver-commands", l); saveConfig(); s.sendMessage("Not allowed any more: " + t); }
         else if (a.length == 1 && a[0].equalsIgnoreCase("vote")) { votes++; s.sendMessage("One vote counted."); } // for vote plugins that run console commands
         else return false;
         return true;

@@ -1,5 +1,5 @@
 name: BlueElorianLink
-version: 1.5.0
+version: 1.6.0
 main: blueelorian.Link
 api-version: '26.3'
 description: Sends the world time, weather, player stats, boss kills and community goal to the Blue Elorian website.
@@ -7,4 +7,8 @@ softdepend: [LuckPerms, Vault, Essentials, Votifier, NuVotifier, BetterTeams, Se
 commands:
   belink:
     description: Connect this server to the website. Console only.
-    usage: /belink key <key> | status | vote | max <0-300000>
+    usage: /belink key <key> | status | vote | max <0-300000> | allow <command> | allowed | deny <number>
+  weblogin:
+    description: Get a code to sign in on the website.
+    usage: /weblogin
+    aliases: [websitelogin]

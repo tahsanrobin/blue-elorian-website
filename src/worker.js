@@ -17,6 +17,10 @@ const store = db => ({
   async list(k, n) { return (await db.prepare('SELECT data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => JSON.parse(r.data)); },
   async listIds(k, n) { return (await db.prepare('SELECT id, data FROM docs WHERE kind=? ORDER BY at DESC LIMIT ?').bind(k, n).all()).results.map(r => ({...JSON.parse(r.data), id:r.id})); },
   async batch(l) { await db.batch(l.map(([op, k, id, v, at]) => db.prepare(`INSERT INTO docs VALUES (?,?,?,?) ON CONFLICT ${op === 'add' ? 'DO NOTHING' : '(kind,id) DO UPDATE SET data=excluded.data, at=excluded.at'}`).bind(k, id, JSON.stringify(v), at))); },
+  async month(k) { // what every player did in one month
+    const F = ['play','mobs','kills'], s = F.map(f => `json_extract(data,'$.${f}')-COALESCE(json_extract(data,'$.m.b.${f}'),0)`), r = F.map(f => `json_extract(data,'$.rw.${f}')`);
+    return (await db.prepare(`SELECT json_extract(data,'$.n') n, CASE WHEN json_extract(data,'$.m.k')=?1 THEN 1 ELSE 0 END cur, ${F.map((f, i) => `CASE WHEN json_extract(data,'$.m.k')=?1 THEN ${s[i]} ELSE ${r[i]} END ${f}`).join(', ')}, CASE WHEN json_extract(data,'$.m.k')=?1 THEN COALESCE(json_extract(data,'$.q.total'),0)-COALESCE(json_extract(data,'$.m.b.missions'),0) ELSE json_extract(data,'$.rw.missions') END missions FROM docs WHERE kind='player' AND (json_extract(data,'$.m.k')=?1 OR json_extract(data,'$.rw.k')=?1)`).bind(k).all()).results;
+  },
   async many(k, ids) { return ids.length ? (await db.prepare(`SELECT data FROM docs WHERE kind=? AND id IN (${ids.map(() => '?').join()})`).bind(k, ...ids).all()).results.map(r => JSON.parse(r.data)) : []; },
   async find(k, q, n) { // names that start with q; Bedrock names have a dot in front
     const end = q.slice(0, -1) + String.fromCharCode(q.charCodeAt(q.length - 1) + 1); return (await db.prepare('SELECT data FROM docs WHERE kind=?1 AND ((id>=?2 AND id<?3) OR (id>=?4 AND id<?5)) LIMIT ?6').bind(k, q, end, '.' + q, '.' + end, n).all()).results.map(r => JSON.parse(r.data));
@@ -28,7 +32,7 @@ const store = db => ({
     for (const k of ['money','play','kills','mobs']) if (p[k] > 0) o[k] = r[k] + 1; if (placed.size > 500) placed.clear(); placed.set(key, {o, at:Date.now()}); return o;
   },
   async tally(k) { return Object.fromEntries((await db.prepare("SELECT json_extract(data,'$.entry') e, COUNT(*) n FROM docs WHERE kind=? GROUP BY e").bind(k).all()).results.map(r => [r.e, r.n])); },
-  async hit(id, exp) { if (Math.random() < .02) await db.batch([db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()), db.prepare("DELETE FROM docs WHERE kind IN ('session','code','newpass') AND at<?").bind(Date.now() - 864e5)]); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
+  async hit(id, exp) { if (Math.random() < .02) await db.batch([db.prepare('DELETE FROM hits WHERE exp<?').bind(Date.now()), db.prepare("DELETE FROM docs WHERE kind IN ('session','code','newpass') AND at<?").bind(Date.now() - 864e5), db.prepare("DELETE FROM docs WHERE (kind='pcode' AND at<?) OR (kind='psession' AND at<?)").bind(Date.now() - 36e5, Date.now() - 31 * 864e5)]); return (await db.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT (id) DO UPDATE SET n=n+1 RETURNING n').bind(id, exp).first()).n; }
 });
 async function status(ip) { // live player count, from the public mcstatus.io service
   try {
@@ -115,8 +119,9 @@ export default {
         const ok = request.method === 'GET' && (await handle({method:'GET', path:'staff/me', token}, {store:store(env.DB)})).status === 200; if (!ok) return new Response('Not found', {status:404, headers:{'cache-control':'no-store'}});
         const f = await env.ASSETS.fetch(new Request(url.origin + '/staff.js')); return new Response(f.body, {status:f.status, headers:{'content-type':'text/javascript; charset=utf-8', 'x-content-type-options':'nosniff', 'cache-control':'no-store'}});
       }
-      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], auth:request.headers.get('authorization') || '', ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify, mail:mailer(env.MAIL_URL || 'https://api.brevo.com/v3/smtp/email'), later:p => ctx.waitUntil(p)});
+      const r = await handle({method:request.method, path:url.pathname.slice(5), body, token, player:(request.headers.get('cookie') || '').match(/(?:^|; )be_player=([0-9a-f]{64})/)?.[1], dev:(request.headers.get('cookie') || '').match(/(?:^|; )be_dev=([0-9a-f]{32})/)?.[1], auth:request.headers.get('authorization') || '', ip:request.headers.get('cf-connecting-ip') || ''}, {store:store(env.DB), setupKey:env.SETUP_KEY, status, discord, notify, mail:mailer(env.MAIL_URL || 'https://api.brevo.com/v3/smtp/email'), later:p => ctx.waitUntil(p)});
       if (r.dev) return reply(r.status, r.body, {'set-cookie':`be_dev=${r.dev}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000`});
+      if (r.player !== undefined) return reply(r.status, r.body, {'set-cookie':`be_player=${r.player}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.player ? 2592000 : 0}`});
       return reply(r.status, r.body, r.token === undefined ? {} : {'set-cookie':`be_staff=${r.token}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${r.token ? 43200 : 0}`});
     } catch (e) { console.error(e); if (/daily row (read|write) limit/i.test(String(e?.message))) return reply(503, {error:'The website has reached its free limit for today. It works again after midnight UTC.'}); return reply(500, {error:'Something went wrong on the server. Please try again.', why:/^D1_/.test(String(e?.message)) ? String(e.message).slice(0, 140) : 'code'}); }
   }
