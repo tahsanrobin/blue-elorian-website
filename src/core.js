@@ -2,13 +2,14 @@
 // 
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
 import {ask, facts, DAILY_MAX} from './ai.js';
+import {realm} from './realm.js';
 import {GIFTS, NEED, BACKS, FRAMES, gift, war, look, rankLevel} from '../public/extras.js';
 import {step, progress, payFor, weekNo, weekEnd, dayEnd, BADGES, track, gains, months, reached, dayNo, monthOf, RACE} from '../public/quests.js';
 const LEVEL = {officer:1, admin:2, owner:3};
 export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','rankSale','dailyPay','weeklyPay','gifts','aiChat','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 const md = s => String(s).replace(/[\\*_~`|>#@\[\]()]/g, '\\$&'), num = v => Number(v || 0).toLocaleString('en');
 /** One story line as a Discord message. Small things like the mission of the day are left out. */
-const liveLine = ({t, n, v}) => { const N = `**${md(n)}**`, f = {boss:() => `\u2694\ufe0f ${N} beat **${md(v)}**`, champ:() => `\ud83d\udc51 ${N} is a champion of the month`, goal:() => `\ud83c\udf89 Everyone together reached a goal: **${md(v)}**`, war:() => `\ud83c\udfc6 Team ${N} won the team war of the week`, rank:() => `\ud83d\udc8e ${N} is now **${md(String(v).toUpperCase())}**`, team:() => `\ud83d\udee1\ufe0f New team: ${N}`, new:() => `\ud83d\udc4b ${N} joined the server for the first time`, weekly:() => `\u2705 ${N} finished the mission of the week`, money:() => `\ud83d\udcb0 ${N} now owns $${num(v)}`, mobs:() => `\ud83d\udde1\ufe0f ${N} defeated ${num(v)} mobs in total`, play:() => `\u23f3 ${N} played for ${num(v / 60)} hours in total`, kills:() => `\u2694\ufe0f ${N} won ${num(v)} fights in total`}[t]; return f ? f() : ''; };
+const liveLine = ({t, n, v}) => { const N = `**${md(n)}**`, f = {boss:() => `\u2694\ufe0f ${N} beat **${md(v)}**`, champ:() => `\ud83d\udc51 ${N} is a champion of the month`, goal:() => `\ud83c\udf89 Everyone together reached a goal: **${md(v)}**`, war:() => `\ud83c\udfc6 Team ${N} won the team war of the week`, rank:() => `\ud83d\udc8e ${N} is now **${md(String(v).toUpperCase())}**`, team:() => `\ud83d\udee1\ufe0f New team: ${N}`, new:() => `\ud83d\udc4b ${N} joined the server for the first time`, hunt:() => '', project:() => `\ud83c\udfd7\ufe0f The project **${md(v)}** is finished`, weekly:() => `\u2705 ${N} finished the mission of the week`, money:() => `\ud83d\udcb0 ${N} now owns $${num(v)}`, mobs:() => `\ud83d\udde1\ufe0f ${N} defeated ${num(v)} mobs in total`, play:() => `\u23f3 ${N} played for ${num(v / 60)} hours in total`, kills:() => `\u2694\ufe0f ${N} won ${num(v)} fights in total`}[t]; return f ? f() : ''; };
 export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];
 const PRIVATE = ['orderHook','newsHook','liveHook','mailFrom','mailKey']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
@@ -134,6 +135,7 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
     await store.put('world', 'war', {w, at:now, list:war(T, l, now)}, now);
   };
   const bossList = async () => (await store.get('world', 'bosses')) || [];
+  const extra = await realm({at, body, store, now, S, need, text, limit, me, gamer, log, tell, notify, md, teams}); if (extra) return extra;
   if (at === 'POST server/push') {
     const l = await store.get('world', 'link'), key = /^Bearer (be_[0-9a-f]{48})$/.exec(auth)?.[1];
     if (!(l && key && await sha(key) === l.hash)) { await limit('push', 60, 10); throw new Err(401, 'Wrong key.'); }
