@@ -21,6 +21,7 @@ const store = db => ({
     const F = ['play','mobs','kills'], s = F.map(f => `json_extract(data,'$.${f}')-COALESCE(json_extract(data,'$.m.b.${f}'),0)`), r = F.map(f => `json_extract(data,'$.rw.${f}')`);
     return (await db.prepare(`SELECT json_extract(data,'$.n') n, CASE WHEN json_extract(data,'$.m.k')=?1 THEN 1 ELSE 0 END cur, ${F.map((f, i) => `CASE WHEN json_extract(data,'$.m.k')=?1 THEN ${s[i]} ELSE ${r[i]} END ${f}`).join(', ')}, CASE WHEN json_extract(data,'$.m.k')=?1 THEN COALESCE(json_extract(data,'$.q.total'),0)-COALESCE(json_extract(data,'$.m.b.missions'),0) ELSE json_extract(data,'$.rw.missions') END missions FROM docs WHERE kind='player' AND (json_extract(data,'$.m.k')=?1 OR json_extract(data,'$.rw.k')=?1)`).bind(k).all()).results;
   },
+  async have(k, ids) { return ids.length ? (await db.prepare(`SELECT id FROM docs WHERE kind=? AND id IN (${ids.map(() => '?').join()})`).bind(k, ...ids).all()).results.map(r => r.id) : []; },
   async many(k, ids) { return ids.length ? (await db.prepare(`SELECT data FROM docs WHERE kind=? AND id IN (${ids.map(() => '?').join()})`).bind(k, ...ids).all()).results.map(r => JSON.parse(r.data)) : []; },
   async find(k, q, n) { // names that start with q; Bedrock names have a dot in front
     const end = q.slice(0, -1) + String.fromCharCode(q.charCodeAt(q.length - 1) + 1); return (await db.prepare('SELECT data FROM docs WHERE kind=?1 AND ((id>=?2 AND id<?3) OR (id>=?4 AND id<?5)) LIMIT ?6').bind(k, q, end, '.' + q, '.' + end, n).all()).results.map(r => JSON.parse(r.data));
