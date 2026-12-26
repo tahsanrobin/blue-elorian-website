@@ -42,3 +42,5 @@ export const opts = (l, v) => l.map(x => `<option value="${x[0]}" ${x[0] === v ?
 export const twice = (b, f) => { if (b.dataset.sure) f(); else { const t = b.textContent; b.dataset.sure = 1; b.textContent = 'Tap again'; setTimeout(() => { b.textContent = t; delete b.dataset.sure; }, 4000); } };
 let tm; export const toast = t => { const e = $('toast'); ($('dlg').open ? $('dlg') : document.body).append(e); e.textContent = t; e.hidden = false; clearTimeout(tm); tm = setTimeout(() => e.hidden = true, 2800); };
 export const act = async (f, msg) => { try { await f(); if (msg) toast(msg); } catch (e) { toast(e.message); } };
+
+export const LATER = '<button disabled>Coming soon</button>';

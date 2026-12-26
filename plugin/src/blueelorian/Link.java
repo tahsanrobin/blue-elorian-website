@@ -76,6 +76,24 @@ public final class Link extends JavaPlugin implements Listener {
     @EventHandler public void onXp(PlayerExpChangeEvent e) { if (e.getAmount() > 0 && System.currentTimeMillis() < data.getLong("xp-until")) e.setAmount(e.getAmount() * 2); }
     @EventHandler public void onQuit(PlayerQuitEvent e) { shown.remove(e.getPlayer().getName()); if (left.size() < 40 && !hidden(e.getPlayer())) left.put(e.getPlayer().getName(), stats(e.getPlayer())); }
 
+    /** A player's own join message, for ranks with the permission blueelorian.joinmessage. */
+    @EventHandler(priority = EventPriority.HIGH) public void onJoin(PlayerJoinEvent e) {
+        Player p = e.getPlayer(); String t = data.getString("join." + p.getUniqueId()); if (t == null || t.isEmpty() || e.getJoinMessage() == null || !p.hasPermission("blueelorian.joinmessage")) return; // no message from other plugins means the player is hidden
+        e.setJoinMessage(ChatColor.GOLD + "\u00bb " + ChatColor.AQUA + p.getName() + ChatColor.WHITE + " " + Ranks.paint(t));
+    }
+    void joinMessage(Player p, String[] a) {
+        String at = "join." + p.getUniqueId(), t = String.join(" ", a).trim(); if (!p.hasPermission("blueelorian.joinmessage")) { p.sendMessage(ChatColor.GOLD + "A join message comes with the MVP rank. See the store on our website."); return; }
+        if (t.isEmpty()) { String now = data.getString(at); p.sendMessage(ChatColor.AQUA + "Your join message: " + ChatColor.WHITE + (now == null || now.isEmpty() ? "none" : Ranks.paint(now))); p.sendMessage(ChatColor.WHITE + "Change it: /joinmessage is here to win!   Turn it off: /joinmessage off"); return; }
+        if (t.equalsIgnoreCase("off")) { data.set(at, null); save(); p.sendMessage(ChatColor.AQUA + "Your join message is off."); return; }
+        String no = Ranks.refuse(t); if (no != null) { p.sendMessage(ChatColor.GOLD + no); return; } data.set(at, t); save(); p.sendMessage(ChatColor.AQUA + "Saved. Everyone sees: " + ChatColor.GOLD + "\u00bb " + ChatColor.AQUA + p.getName() + ChatColor.WHITE + " " + Ranks.paint(t));
+    }
+    /** Runs the setup one command after the other, so LuckPerms can keep up. */
+    void setupRanks(CommandSender s) {
+        List<String> l = Ranks.commands(); int i = 0; for (String c : l) getServer().getScheduler().runTaskLater(this, () -> getServer().dispatchCommand(getServer().getConsoleSender(), c), 10L * ++i);
+        Set<String> all = new LinkedHashSet<>(allowed()); all.addAll(Ranks.deliveries()); getConfig().set("deliver-commands", new ArrayList<>(all)); saveConfig();
+        String uc = Ranks.cosmeticsFile(new File(getDataFolder().getAbsoluteFile().getParentFile(), "UltraCosmetics")); getServer().getScheduler().runTaskLater(this, () -> s.sendMessage("Ranks are ready: vip, vipplus, mvp, mvpplus. Automatic delivery is on for them. " + uc), 10L * ++i);
+        s.sendMessage("Setting up the ranks. This takes about " + (l.size() / 2 + 1) + " seconds, please wait.");
+    }
     static String plain(String s) { return s == null ? "" : s.replaceAll("(?i)[\u00a7&](x|#[0-9a-f]{6}|[0-9a-fk-or])", "").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
     static String bossName(String custom, String type, List<String> list) {
         String c = plain(custom), t = plain(type), best = null;
@@ -226,7 +244,7 @@ public final class Link extends JavaPlugin implements Listener {
             try {
                 HttpURLConnection h = (HttpURLConnection) URI.create(site + "/api/server/push").toURL().openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000); h.setInstanceFollowRedirects(false); h.setRequestMethod("POST"); h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.6");
+                h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("Authorization", "Bearer " + key); h.setRequestProperty("User-Agent", "BlueElorianLink/1.7");
                 try (OutputStream out = h.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
                 code = h.getResponseCode(); try (InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream()) { if (in != null) text = new String(in.readNBytes(60000), StandardCharsets.UTF_8); }
             } catch (IOException | IllegalArgumentException e) { text = String.valueOf(e.getMessage()); }
@@ -263,10 +281,14 @@ public final class Link extends JavaPlugin implements Listener {
             StringBuilder b = new StringBuilder(); while (b.length() < 6) b.append("ABCDEFGHJKMNPQRSTUVWXYZ23456789".charAt(LUCK.nextInt(31))); codes.put(p.getName(), b.toString()); push();
             p.sendMessage(ChatColor.AQUA + "Your website code: " + ChatColor.GOLD + b); p.sendMessage(ChatColor.WHITE + "Open the website, Menu, My account. The code works for 10 minutes."); p.sendMessage(ChatColor.GOLD + "Never give this code to anyone. Staff will never ask for it."); return true;
         }
+        if (c != null && c.getName().equalsIgnoreCase("joinmessage")) { if (s instanceof Player p) joinMessage(p, a); else s.sendMessage("Players use this command in the game."); return true; }
         if (!(s instanceof ConsoleCommandSender)) { s.sendMessage("Use this command in the server console."); return true; }
         if (a.length == 2 && a[0].equalsIgnoreCase("key")) { getConfig().set("key", a[1].trim()); saveConfig(); state = "key saved, connecting"; lastProblem = ""; s.sendMessage("Key saved. The website gets its first data within 30 seconds. Check with: belink status"); }
         else if (a.length == 1 && a[0].equalsIgnoreCase("status")) s.sendMessage("Website: " + state + " | Bosses watched: " + bosses.size() + " | Highest mission reward: " + maxPay() + " | Teams: " + teamState + " | Allowed deliveries: " + allowed().size());
         else if (a.length == 2 && a[0].equalsIgnoreCase("max") && a[1].matches("\\d{1,6}") && Integer.parseInt(a[1]) <= TOP_PAY) { getConfig().set("mission-max-money", Integer.parseInt(a[1])); saveConfig(); data.set("max-chosen", true); save(); s.sendMessage("Highest mission reward is now " + maxPay() + "."); }
+        else if (a.length == 2 && a[0].equalsIgnoreCase("ranks") && a[1].equalsIgnoreCase("go")) setupRanks(s);
+        else if (a.length == 1 && a[0].equalsIgnoreCase("ranks")) s.sendMessage("This makes the LuckPerms groups vip, vipplus, mvp and mvpplus with their tags, pets and trails, lets the website deliver them, and leaves only pets and trails on in UltraCosmetics. Start it with: belink ranks go");
+        else if (a.length == 2 && a[0].equalsIgnoreCase("joinclear")) { OfflinePlayer p = getServer().getOfflinePlayerIfCached(a[1]); if (p == null) s.sendMessage("This player was never here."); else { data.set("join." + p.getUniqueId(), null); save(); s.sendMessage("Join message removed for " + a[1] + "."); } }
         else if (a.length > 2 && a[0].equalsIgnoreCase("allow")) {
             String t = String.join(" ", Arrays.copyOfRange(a, 1, a.length)).trim(); if (t.startsWith("/")) t = t.substring(1); List<String> l = new ArrayList<>(allowed());
             if (!t.contains("{player}") || t.toLowerCase(Locale.ROOT).matches("(minecraft:)?(op|deop|stop|ban|ban-ip|pardon|whitelist|belink|reload|execute|sudo) .*") || t.contains("*")) { s.sendMessage("This command cannot be allowed. It needs {player} and must give an item or a rank."); return true; }

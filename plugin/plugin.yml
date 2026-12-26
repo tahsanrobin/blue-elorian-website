@@ -1,14 +1,22 @@
 name: BlueElorianLink
-version: 1.6.0
+version: 1.7.0
 main: blueelorian.Link
 api-version: '26.3'
 description: Sends the world time, weather, player stats, boss kills and community goal to the Blue Elorian website.
-softdepend: [LuckPerms, Vault, Essentials, Votifier, NuVotifier, BetterTeams, SeaTeams, PlaceholderAPI]
+softdepend: [LuckPerms, Vault, Essentials, Votifier, NuVotifier, BetterTeams, SeaTeams, PlaceholderAPI, UltraCosmetics]
 commands:
   belink:
     description: Connect this server to the website. Console only.
-    usage: /belink key <key> | status | vote | max <0-300000> | allow <command> | allowed | deny <number>
+    usage: /belink key <key> | status | vote | max <0-300000> | allow <command> | allowed | deny <number> | ranks | joinclear <player>
   weblogin:
     description: Get a code to sign in on the website.
     usage: /weblogin
     aliases: [websitelogin]
+  joinmessage:
+    description: Set the message everyone sees when you join.
+    usage: /joinmessage <text> | off
+    aliases: [joinmsg]
+permissions:
+  blueelorian.joinmessage:
+    description: May set an own join message.
+    default: op

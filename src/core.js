@@ -3,7 +3,7 @@
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
 import {step, progress, track, gains, months, reached, dayNo, monthOf, RACE} from '../public/quests.js';
 const LEVEL = {officer:1, admin:2, owner:3};
-export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','questDaily','questWeekly','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
+export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','rankSale','questDaily','questWeekly','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 export const SEASONS = ['auto','off','winter','eid','halloween','rain','bijoy'];
 const PRIVATE = ['orderHook','newsHook','mailFrom','mailKey']; // only the owner sees these
 const LINKS = ['discord','facebook','instagram','youtube','vote1','vote2','vote3'];
@@ -75,23 +75,25 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
   const boards = async () => { const a = await store.get('boards', 'auto'), m = (await store.get('boards', 'main')) || {}; if (!a) return m; const o = {...m, at:a.at, auto:true, month:a.month}; for (const [k] of BOARDS) if (a[k]?.length) o[k] = a[k]; return o; };
 
   // ---------- public ----------
+  const waits = i => S.rankSale !== 'open' && (i.cat === 'ranks' || /parent add/.test(i.cmd || '')); // ranks wait until the owner opens the sale
+  const openSale = (q, all) => need(!q.lines.some(l => waits(all.find(i => i.id === l.id))), 'Ranks are coming soon. You can not buy them yet.');
   if (at === 'GET config') {
     const pub = {}; for (const k of SETTINGS) pub[k] = S[k] || '';
     const recent = (await store.list('order', 60)).filter(o => o.show && (o.status === 'approved' || o.status === 'delivered')).slice(0, 5).map(o => ({name:o.gift || o.ign, item:o.lines[0].n}));
     const s = await shop();
-    return {body:{settings:pub, items:s.items.filter(i => !i.off).map(({cmd, ...i}) => i), perks:s.perks, rules:await store.get('page', 'rules'), faq:await store.get('page', 'faq'), team:await store.get('page', 'team'), recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:await boards(), now}};
+    return {body:{settings:pub, items:s.items.filter(i => !i.off).map(({cmd, ...i}) => waits({cmd, ...i}) ? {...i, soon:true} : i), perks:s.perks, rules:await store.get('page', 'rules'), faq:await store.get('page', 'faq'), team:await store.get('page', 'team'), recent, news:await store.list('news', 20), events:await store.list('event', 40), photos:await store.list('photo', 60), boards:await boards(), now}};
   }
   if (at === 'GET status') return {body:S.javaIp && status ? await status(S.javaIp) : {known:false}};
   if (at === 'GET discord') return {body:S.discordId && discord ? await discord(S.discordId) : {known:false}};
   if (at === 'POST quote') {
     await limit('quote', 200, 10); const c = await getCoupon(body.coupon);
-    need(!body.coupon || c, 'That code is not valid.'); const q = quote(body.cart, S, c, now, (await shop()).items); need(q, 'An item in your cart is no longer sold. Reload the page.'); return {body:q};
+    need(!body.coupon || c, 'That code is not valid.'); const all = (await shop()).items, q = quote(body.cart, S, c, now, all); need(q, 'An item in your cart is no longer sold. Reload the page.'); openSale(q, all); return {body:q};
   }
   if (at === 'POST orders') {
     await limit('order', 8, 60);
     const ign = gameName(body.ign, body.edition), gift = body.gift ? gameName(body.gift, body.giftEdition || body.edition) : '';
     const c = await getCoupon(body.coupon); need(!body.coupon || c, 'That code is not valid.');
-    const all = (await shop()).items, q = quote(body.cart, S, c, now, all); need(q, 'An item in your cart is no longer sold. Reload the page.');
+    const all = (await shop()).items, q = quote(body.cart, S, c, now, all); need(q, 'An item in your cart is no longer sold. Reload the page.'); openSale(q, all);
     need(METHODS.some(m => m[0] === body.method), 'Choose a payment method.');
     const contact = text(body.contact, 80); need(contact.length >= 3, 'Add an email or Discord name so staff can reach you.');
     let trx = '', last4 = ''; const id = code('BE');
@@ -425,6 +427,7 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
       if (k.startsWith('quest') && v) need(/^\d{1,6}$/.test(v) && Number(v) <= 300000, 'A mission reward must be from 0 to 300000.');
       if (k.startsWith('off_') && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'A season offer must be from 0 to 90.');
       if (k === 'apply' && v) need(v === 'open' || v === 'closed', 'Choose open or closed.');
+      if (k === 'rankSale' && v) need(v === 'open' || v === 'soon', 'Choose open or coming soon.');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
       n[k] = v;
     }
