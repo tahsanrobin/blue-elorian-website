@@ -1,5 +1,11 @@
 // Bangla text for the website. Left: the English text on the page. Right: Bangla.
 export const T = {
+"Ask AI":"AI-কে জিজ্ঞেস করুন",
+"Ask about the server, ranks, missions or Minecraft. Write in Bangla, Banglish or English.":"সার্ভার, র‍্যাঙ্ক, মিশন বা মাইনক্রাফট নিয়ে প্রশ্ন করুন। বাংলা, বাংলিশ বা ইংরেজিতে লিখুন।",
+"Write your question":"আপনার প্রশ্ন লিখুন",
+"The AI can make mistakes. Never write a password or code here. Questions are answered by Cloudflare Workers AI.":"AI ভুল করতে পারে। এখানে কখনও পাসওয়ার্ড বা কোড লিখবেন না। উত্তর দেয় Cloudflare Workers AI।",
+"Elorian AI could not answer right now. Please try again in a minute.":"Elorian AI এখন উত্তর দিতে পারেনি। এক মিনিট পর আবার চেষ্টা করুন।",
+"Elorian AI has answered enough for today. It is back tomorrow. Until then, use the Support page.":"Elorian AI আজকের মতো উত্তর দেওয়া শেষ করেছে। কাল আবার আসবে। ততক্ষণ সাপোর্ট পেজ ব্যবহার করুন।",
 "won the team war of the week":"সপ্তাহের টিম ওয়ার জিতেছে",
 "Daily gift":"প্রতিদিনের উপহার",
 "Come back every day. Day 7 is the biggest.":"প্রতিদিন আসুন। সপ্তম দিনের উপহার সবচেয়ে বড়।",

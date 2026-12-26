@@ -208,6 +208,7 @@ const shade = () => { const p = now(); $('shade').style.opacity = p === 'home' ?
 function showLive() { const e = $('live'); if (!e) return; const k = live?.known; e.className = 'live' + (k && live.online ? ' on' : ''); e.innerHTML = `<i></i><strong>${k ? live.online ? `${Number(live.players)} of ${Number(live.max)} online` : 'Server is offline' : 'Status not available'}</strong>`; }
 function draw(top) {
   const p = now(); $('view').innerHTML = V[p](); document.title = PAGES[p][0]; all('#nav a,#dock a,#all a').forEach(a => a.getAttribute('href') === href(p) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  $('askAi').hidden = !conf.settings.javaIp && !conf.settings.about && !conf.boards.at && !conf.now || S('aiChat') === 'off';
   $('all').hidden = true; $('menu').setAttribute('aria-expanded', false); if (top) scrollTo(0, 0); $('social').innerHTML = social(); $('mail').textContent = S('email') ? 'Contact: ' + S('email') : '';
   $('sale').hidden = !salePct(); if (salePct()) { const s = sale(), h = Math.max(0, Math.floor((s.ends - Date.now()) / 3600e3)); $('sale').innerHTML = `${s.name ? `<span>${s.name} offer</span>: ` : ''}<span>${s.pct}% off everything.${s.ends ? ` Ends in ${h >= 48 ? Math.floor(h / 24) + ' days' : h + ' hours'}.` : ''}</span>`; }
   showLive(); showDisc(); showSeason(); if ($('comm') || $('commHome')) showComm($('comm')); shade(); showWorld(); if (['home','story','player','ranks','teams','rewind','account','leaderboard'].includes(p)) extra(p); if (p === 'quests') showQuests(); if (p === 'support' || p === 'apply') { showBoxes(); getBoxes(1); }
@@ -225,6 +226,7 @@ document.addEventListener('click', async e => {
   if ('cart' in d) { $('all').hidden = true; $('menu').setAttribute('aria-expanded', false); showCart(); } if ('close' in d) { readForm(); $('dlg').close(); }
   if (d.way) { readForm(); method = d.way; const y = $('dlg').scrollTop; showCart(); $('dlg').scrollTop = y; }
   if (b.id === 'useCode') { readForm(); if (!coupon) { priced = null; showCart(); return; } try { priced = await api('POST', 'quote', {cart, coupon}); showCart(); toast(`${priced.pct}% off`); } catch (x) { coupon = ''; priced = null; $('pErr').textContent = ''; toast(x.message); } }
+  if (b.id === 'askAi') { try { (await import('./ai.js')).show(); } catch { toast('The chat could not be opened. Please try again.'); } }
   if (b.id === 'menu') { $('all').hidden = !$('all').hidden; b.setAttribute('aria-expanded', !$('all').hidden); };
   if (d.check) check(d.check); if (b.id === 'findBtn') openSearch(); if (b.id === 'bell') openNotes(); if (b.closest('.results') && b.tagName === 'A') $('dlg').close();
   if (b.id === 'theme') { const l = document.documentElement.dataset.theme !== 'light'; setTheme(l); }

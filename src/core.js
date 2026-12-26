@@ -1,10 +1,11 @@
 // All the shop and staff logic. The live site runs this on the server (src/worker.js).
 // 
 import {ITEMS, METHODS, BOARDS, CATS, IMGS, PERKS, GOALS, quote} from '../public/catalog.js';
+import {ask, facts, DAILY_MAX} from './ai.js';
 import {GIFTS, NEED, BACKS, FRAMES, gift, war, look, rankLevel} from '../public/extras.js';
 import {step, progress, payFor, weekNo, weekEnd, dayEnd, BADGES, track, gains, months, reached, dayNo, monthOf, RACE} from '../public/quests.js';
 const LEVEL = {officer:1, admin:2, owner:3};
-export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','rankSale','dailyPay','weeklyPay','gifts','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
+export const SETTINGS = ['javaIp','bedrockIp','bedrockPort','discord','facebook','instagram','youtube','email','bkash','nagad','rocket','salePct','saleEnds','vote1','vote2','vote3','map','discordId','about','season','apply','rankSale','dailyPay','weeklyPay','gifts','aiChat','off_winter','off_eid','off_halloween','off_bijoy','off_rain'];
 const md = s => String(s).replace(/[\\*_~`|>#@\[\]()]/g, '\\$&'), num = v => Number(v || 0).toLocaleString('en');
 /** One story line as a Discord message. Small things like the mission of the day are left out. */
 const liveLine = ({t, n, v}) => { const N = `**${md(n)}**`, f = {boss:() => `\u2694\ufe0f ${N} beat **${md(v)}**`, champ:() => `\ud83d\udc51 ${N} is a champion of the month`, goal:() => `\ud83c\udf89 Everyone together reached a goal: **${md(v)}**`, war:() => `\ud83c\udfc6 Team ${N} won the team war of the week`, rank:() => `\ud83d\udc8e ${N} is now **${md(String(v).toUpperCase())}**`, team:() => `\ud83d\udee1\ufe0f New team: ${N}`, new:() => `\ud83d\udc4b ${N} joined the server for the first time`, weekly:() => `\u2705 ${N} finished the mission of the week`, money:() => `\ud83d\udcb0 ${N} now owns $${num(v)}`, mobs:() => `\ud83d\udde1\ufe0f ${N} defeated ${num(v)} mobs in total`, play:() => `\u23f3 ${N} played for ${num(v / 60)} hours in total`, kills:() => `\u2694\ufe0f ${N} won ${num(v)} fights in total`}[t]; return f ? f() : ''; };
@@ -33,7 +34,7 @@ export async function handle(req, ctx) {
   catch (e) { if (e instanceof Err) return {status:e.status, body:{error:e.message}}; throw e; }
 }
 
-async function route({method, path, body = {}, token, player, dev, auth = '', ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify, mail, later}) {
+async function route({method, path, body = {}, token, player, dev, auth = '', ip = ''}, {store, now = Date.now(), setupKey, status, discord, notify, mail, later, ai}) {
   const at = `${method} ${path}`, S = (await store.get('settings', 'main')) || {};
   const shop = async () => { const s = await store.get('shop', 'main'); if (s) for (const i of s.items) if (i.cmd) i.cmd = i.cmd.replace(/^lp user \{player\} parent add (vip|mvp)plus$/, 'lp user {player} parent add $1+'); return s || {items:ITEMS, perks:PERKS.map(([n, v]) => [n, Array.isArray(v) ? v : [1, 2, 3, 4].map(k => k >= v ? 'yes' : 'no')])}; };
   const ranksOf = l => l.filter(i => i.cat === 'ranks' && !i.off).map(i => i.id);
@@ -89,6 +90,13 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
   }
   if (at === 'GET status') return {body:S.javaIp && status ? await status(S.javaIp) : {known:false}};
   if (at === 'GET discord') return {body:S.discordId && discord ? await discord(S.discordId) : {known:false}};
+  if (at === 'POST ai/ask') { // Elorian AI. Questions are not saved here
+    need(S.aiChat !== 'off' && ai, 'Elorian AI is off right now. Please use the Support page.', 503); const q = text(body.q, 400); need(q.length >= 2, 'Write a question first.');
+    const h = (Array.isArray(body.h) ? body.h : []).slice(-4).map(x => ({q:text(x?.q, 400), a:text(x?.a, 900)})).filter(x => x.q && x.a);
+    await limit('ai', 12, 10); await limit('aiday', 50, 1440); need(await store.hit(`ai:all:${Math.floor(now / 864e5)}`, now + 2 * 864e5) <= DAILY_MAX, 'Elorian AI has answered enough for today. It is back tomorrow. Until then, use the Support page.', 429);
+    const s = await shop(), [rules, faq, team, news, events, b, w, live] = await Promise.all([store.get('page', 'rules'), store.get('page', 'faq'), store.get('page', 'team'), store.list('news', 3), store.list('event', 10), boards(), store.get('world', 'live'), S.javaIp && status ? status(S.javaIp) : null]);
+    const a = await ask(ai, facts({S, items:s.items.filter(i => !i.off).map(i => waits(i) ? {...i, soon:true} : i), perks:s.perks, rules, faq, team, news, events:events.filter(e => e.start > now), boards:b, live, now, v:w?.v || 0}), h, q); need(a, 'Elorian AI could not answer right now. Please try again in a minute.', 503); return {body:{a}};
+  }
   if (at === 'POST quote') {
     await limit('quote', 200, 10); const c = await getCoupon(body.coupon);
     need(!body.coupon || c, 'That code is not valid.'); const all = (await shop()).items, q = quote(body.cart, S, c, now, all); need(q, 'An item in your cart is no longer sold. Reload the page.'); openSale(q, all); return {body:q};
@@ -458,6 +466,7 @@ async function route({method, path, body = {}, token, player, dev, auth = '', ip
       if ((k === 'dailyPay' || k === 'weeklyPay') && v) need(/^\d{1,6}$/.test(v) && Number(v) <= 300000, 'A mission reward must be from 0 to 300000.');
       if (k.startsWith('off_') && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'A season offer must be from 0 to 90.');
       if (k === 'apply' && v) need(v === 'open' || v === 'closed', 'Choose open or closed.');
+      if (k === 'aiChat' && v) need(v === 'on' || v === 'off', 'Choose on or off.');
       if (k === 'gifts' && v) need(v === 'on' || v === 'off', 'Choose on or off.');
       if (k === 'rankSale' && v) need(v === 'open' || v === 'soon', 'Choose open or coming soon.');
       if (k === 'salePct' && v) need(/^\d{1,2}$/.test(v) && Number(v) <= 90, 'The sale discount must be from 0 to 90.');
