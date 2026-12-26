@@ -39,7 +39,7 @@ const GUIDE = `You are Elorian AI, the friendly helper on the website of the Min
 
 /** Asks the model. run is the Workers AI call. Returns the answer, or null when no model answered. */
 export async function ask(run, info, history, q) {
-  const messages = [{role:'system', content:`${GUIDE}\n\nFACTS\n${info}`}, ...history.flatMap(h => [{role:'user', content:h.q}, {role:'assistant', content:h.a}]), {role:'user', content:q}];
+  const messages = [{role:'system', content:`${GUIDE}\n\nFACTS\n${info}`}, ...history.flatMap(h => [{role:'user', content:h.q}, {role:'assistant', content:h.a}]), {role:'user', content:`${q}\n\n(${/[\u0980-\u09ff]/.test(q) ? 'Answer in Bangla script, not in Latin letters.' : 'Answer in Latin letters: English for English, Banglish for Banglish.'})`}];
   for (const m of MODELS) try {
     const r = await Promise.race([run(m, {messages, max_completion_tokens:600, temperature:.3, chat_template_kwargs:{enable_thinking:false}}), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 20000))]);
     const t = String(r?.choices?.[0]?.message?.content ?? r?.response ?? '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/\*\*|^#+ /gm, '').trim(); if (t) return t.slice(0, 1800); console.error('AI: empty answer', m);
