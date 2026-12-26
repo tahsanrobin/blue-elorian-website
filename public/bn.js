@@ -74,7 +74,7 @@ export const T = {
 'Play for 100 hours':'১০০ ঘণ্টা খেলুন',
 'Defeat 100 mobs':'১০০টি মব মারুন',
 'Defeat 1,000 mobs':'১,০০০টি মব মারুন',
-'Defeat 10,000 mobs':'১০,০০০টি মব মারুন',
+'The website has reached its free limit for today. It works again after midnight UTC.':'আজকের ফ্রি সীমা শেষ হয়ে গেছে। বাংলাদেশ সময় সকাল ৬টার পর আবার চলবে।','Defeat 10,000 mobs':'১০,০০০টি মব মারুন',
 'Win 10 fights against players':'১০ বার প্লেয়ারকে হারান',
 'Win 100 fights against players':'১০০ বার প্লেয়ারকে হারান',
 'Own $100,000':'$100,000 জমান',
